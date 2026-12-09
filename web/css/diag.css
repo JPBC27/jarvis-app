@@ -1,0 +1,19 @@
+*{box-sizing:border-box}
+body{margin:0;background:#070b12;color:#e6edf5;font:15px/1.5 Inter,system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.top{padding:20px 16px 8px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.12em}
+.orb{width:18px;height:18px;border-radius:50%;background:#4cc2ff;box-shadow:0 0 0 4px rgba(76,194,255,.2)}
+.sub{margin:6px 0 0;color:#9fb0c4;font-size:13px}
+main{padding:8px 16px 32px;display:flex;flex-direction:column;gap:12px;max-width:640px;margin:0 auto}
+.card{background:#0d1420;border:1px solid #16202e;border-radius:14px;padding:14px}
+h2{margin:0 0 6px;font-size:16px}
+.hint{margin:0 0 10px;color:#9fb0c4;font-size:13px}
+label{display:block;font-size:12px;color:#9fb0c4;margin:8px 0 4px}
+input{width:100%;height:44px;padding:0 12px;border-radius:10px;border:1px solid #1e2b3c;background:#0a111b;color:#e6edf5;font:inherit;font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:0;background:#4cc2ff;color:#04121c;font:inherit;font-weight:600}
+button.sec{background:transparent;border:1px solid #1e3a55;color:#cfe6f7}
+button.danger{background:#d93a3a;color:#fff}
+.res{margin:10px 0 0;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word;color:#cfe6f7}
+.res.ok{color:#7fe0b0}.res.err{color:#ff9b9b}
+.foot{color:#8b9bb0;font-size:12px;text-align:center}

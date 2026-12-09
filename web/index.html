@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070b12">
+<title>Jarvis · Fase 0</title>
+<link rel="stylesheet" href="css/diag.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="orb" aria-hidden="true"></span>JARVIS · FASE 0</div>
+  <p class="sub">Diagnóstico. Haz cada prueba en orden y anota PASA o FALLA.</p>
+</header>
+
+<main>
+  <section class="card" id="cfg">
+    <h2>Conexión al backend</h2>
+    <label for="url">URL de Apps Script (/exec)</label>
+    <input id="url" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+    <label for="token">Token</label>
+    <input id="token" type="text" placeholder="Llega a tu Gmail al correr setupFase0()" autocomplete="off">
+    <div class="row">
+      <button data-act="guardar">Guardar</button>
+      <button data-act="ping" class="sec">Probar conexión</button>
+    </div>
+    <p class="res" id="r-ping"></p>
+  </section>
+
+  <section class="card" id="t1">
+    <h2>T1 · App instalada</h2>
+    <p class="hint">Muestra el celular y la versión de Android.</p>
+    <button data-act="t1">Ver datos del celular</button>
+    <p class="res" id="r-t1"></p>
+  </section>
+
+  <section class="card" id="t2">
+    <h2>T2 · Sensor de pasos</h2>
+    <p class="hint">1) Leer ahora. 2) Camina 100 pasos contándolos. 3) Leer de nuevo: la diferencia debe ser ~100 (85–115).</p>
+    <div class="row">
+      <button data-act="t2-perm" class="sec">Dar permiso</button>
+      <button data-act="t2-leer">Leer ahora</button>
+    </div>
+    <p class="res" id="r-t2"></p>
+  </section>
+
+  <section class="card" id="t3">
+    <h2>T3 · Health Connect</h2>
+    <p class="hint">En Android 10 lo normal es "no disponible". No es falla: se usa el sensor (T2).</p>
+    <div class="row">
+      <button data-act="t3">Revisar y leer pasos de hoy</button>
+    </div>
+    <p class="res" id="r-t3"></p>
+  </section>
+
+  <section class="card" id="t4">
+    <h2>T4 · Ubicación con pantalla apagada</h2>
+    <p class="hint">Inicia, bloquea la pantalla y sal a caminar o moverte 60 min. Al volver, revisa la hoja <b>Ubicaciones</b> del Sheet.</p>
+    <div class="row">
+      <button data-act="t4-ini">Iniciar</button>
+      <button data-act="t4-fin" class="sec">Detener</button>
+      <button data-act="t4-subir" class="sec">Subir ahora</button>
+    </div>
+    <p class="res" id="r-t4"></p>
+  </section>
+
+  <section class="card" id="t5">
+    <h2>T5 · Voz</h2>
+    <p class="hint">Toca y di: "qué tengo hoy". Jarvis repetirá lo que entendió.</p>
+    <button data-act="t5">Hablar</button>
+    <p class="res" id="r-t5"></p>
+  </section>
+
+  <section class="card" id="t6">
+    <h2>T6 · Notificación con la app cerrada</h2>
+    <p class="hint">Programa un aviso en 2 minutos y cierra la app (desliza para cerrarla).</p>
+    <button data-act="t6">Programar aviso</button>
+    <p class="res" id="r-t6"></p>
+  </section>
+
+  <section class="card" id="t8">
+    <h2>T8 · Correo SOS de prueba</h2>
+    <p class="hint">Envía un correo marcado como PRUEBA a los contactos de la hoja <b>Contactos_SOS</b> (si está vacía, solo a ti).</p>
+    <button data-act="t8" class="danger">Enviar prueba SOS</button>
+    <p class="res" id="r-t8"></p>
+  </section>
+
+  <p class="foot">T7 (Power Automate) se revisa en el Sheet, no en la app.</p>
+</main>
+
+<script src="js/capacitor.js"></script>
+<script src="js/diag.js"></script>
+</body>
+</html>
