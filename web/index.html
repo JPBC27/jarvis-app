@@ -4,91 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#070b12">
-<title>Jarvis · Fase 0</title>
-<link rel="stylesheet" href="css/diag.css">
+<title>Jarvis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand"><span class="orb" aria-hidden="true"></span>JARVIS · FASE 0</div>
-  <p class="sub">Diagnóstico. Haz cada prueba en orden y anota PASA o FALLA.</p>
-</header>
-
-<main>
-  <section class="card" id="cfg">
-    <h2>Conexión al backend</h2>
-    <label for="url">URL de Apps Script (/exec)</label>
-    <input id="url" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
-    <label for="token">Token</label>
-    <input id="token" type="text" placeholder="Llega a tu Gmail al correr setupFase0()" autocomplete="off">
-    <div class="row">
-      <button data-act="guardar">Guardar</button>
-      <button data-act="ping" class="sec">Probar conexión</button>
-    </div>
-    <p class="res" id="r-ping"></p>
-  </section>
-
-  <section class="card" id="t1">
-    <h2>T1 · App instalada</h2>
-    <p class="hint">Muestra el celular y la versión de Android.</p>
-    <button data-act="t1">Ver datos del celular</button>
-    <p class="res" id="r-t1"></p>
-  </section>
-
-  <section class="card" id="t2">
-    <h2>T2 · Sensor de pasos</h2>
-    <p class="hint">1) Leer ahora. 2) Camina 100 pasos contándolos. 3) Leer de nuevo: la diferencia debe ser ~100 (85–115).</p>
-    <div class="row">
-      <button data-act="t2-perm" class="sec">Dar permiso</button>
-      <button data-act="t2-leer">Leer ahora</button>
-    </div>
-    <p class="res" id="r-t2"></p>
-  </section>
-
-  <section class="card" id="t3">
-    <h2>T3 · Health Connect</h2>
-    <p class="hint">En Android 10 lo normal es "no disponible". No es falla: se usa el sensor (T2).</p>
-    <div class="row">
-      <button data-act="t3">Revisar y leer pasos de hoy</button>
-    </div>
-    <p class="res" id="r-t3"></p>
-  </section>
-
-  <section class="card" id="t4">
-    <h2>T4 · Ubicación con pantalla apagada</h2>
-    <p class="hint">Inicia, bloquea la pantalla y sal a caminar o moverte 60 min. Al volver, revisa la hoja <b>Ubicaciones</b> del Sheet.</p>
-    <div class="row">
-      <button data-act="t4-ini">Iniciar</button>
-      <button data-act="t4-fin" class="sec">Detener</button>
-      <button data-act="t4-subir" class="sec">Subir ahora</button>
-    </div>
-    <p class="res" id="r-t4"></p>
-  </section>
-
-  <section class="card" id="t5">
-    <h2>T5 · Voz</h2>
-    <p class="hint">Toca y di: "qué tengo hoy". Jarvis repetirá lo que entendió.</p>
-    <button data-act="t5">Hablar</button>
-    <p class="res" id="r-t5"></p>
-  </section>
-
-  <section class="card" id="t6">
-    <h2>T6 · Notificación con la app cerrada</h2>
-    <p class="hint">Programa un aviso en 2 minutos y cierra la app (desliza para cerrarla).</p>
-    <button data-act="t6">Programar aviso</button>
-    <p class="res" id="r-t6"></p>
-  </section>
-
-  <section class="card" id="t8">
-    <h2>T8 · Correo SOS de prueba</h2>
-    <p class="hint">Envía un correo marcado como PRUEBA a los contactos de la hoja <b>Contactos_SOS</b> (si está vacía, solo a ti).</p>
-    <button data-act="t8" class="danger">Enviar prueba SOS</button>
-    <p class="res" id="r-t8"></p>
-  </section>
-
-  <p class="foot">T7 (Power Automate) se revisa en el Sheet, no en la app.</p>
-</main>
+<div id="app">
+  <main id="vista" aria-live="polite"></main>
+  <nav id="tabs" class="tabs" aria-label="Principal" hidden>
+    <a href="#inicio" data-tab="inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Inicio</a>
+    <a href="#agenda" data-tab="agenda"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Agenda</a>
+    <a href="#voz" data-tab="voz"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" class="fill"/></svg>Jarvis</a>
+    <a href="#actividad" data-tab="actividad"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Actividad</a>
+    <a href="#notas" data-tab="notas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5z"/><path d="M9 12h6M9 16h4"/></svg>Notas</a>
+  </nav>
+  <div id="toast" class="toast" role="status" hidden></div>
+</div>
 
 <script src="js/capacitor.js"></script>
-<script src="js/diag.js"></script>
+<script src="js/config.js"></script>
+<script src="js/app/util.js"></script>
+<script src="js/app/api.js"></script>
+<script src="js/app/vistas.js"></script>
+<script src="js/app/main.js"></script>
 </body>
 </html>

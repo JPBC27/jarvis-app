@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId "pe.jpbc.jarvis"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "0.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,10 +22,27 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Firma fija: el keystore llega por los secrets de GitHub (ver .github/workflows/android.yml).
+    // Sin firma fija, cada compilación tendría otra firma y Android no dejaría actualizar la app.
+    signingConfigs {
+        release {
+            def ks = System.getenv("JARVIS_KEYSTORE_PATH")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("JARVIS_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("JARVIS_KEY_ALIAS")
+                keyPassword System.getenv("JARVIS_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled true
+            // Sin minificar: evita que R8 quite plugins que solo se llaman desde JavaScript.
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (System.getenv("JARVIS_KEYSTORE_PATH")) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

@@ -1,8 +1,9 @@
-name: Compilar APK (Fase 0)
+name: Compilar APK
 
 on:
   push:
     branches: [main]
+    paths-ignore: ['backend/**', '*.md']
   workflow_dispatch:
 
 jobs:
@@ -21,23 +22,46 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Revisar que la firma esté configurada
+        env:
+          KS: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
+          PW: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$PW" ]; then
+            echo "::error::Faltan los secrets JARVIS_KEYSTORE_BASE64 y/o JARVIS_KEYSTORE_PASSWORD (Settings › Secrets and variables › Actions)."
+            exit 1
+          fi
+
       - name: Instalar dependencias
         run: npm ci
 
       - name: Copiar la web y plugins al proyecto Android
         run: npx cap sync android
 
-      - name: Compilar APK de prueba
+      - name: Preparar keystore
+        env:
+          KS: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
+        run: echo "$KS" | base64 -d > "$RUNNER_TEMP/jarvis-release.jks"
+
+      - name: Compilar APK firmado
         working-directory: android
+        env:
+          JARVIS_KEYSTORE_PATH: ${{ runner.temp }}/jarvis-release.jks
+          JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
+          JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
+          JARVIS_KEY_ALIAS: jarvis
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Renombrar
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk jarvis-fase0.apk
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          cp android/app/build/outputs/apk/release/app-release.apk "jarvis-$VERSION.apk"
+          echo "APK=jarvis-$VERSION.apk" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: jarvis-fase0-apk
-          path: jarvis-fase0.apk
+          name: jarvis-apk
+          path: ${{ env.APK }}
           retention-days: 30

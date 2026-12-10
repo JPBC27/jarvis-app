@@ -1,8 +1,8 @@
 {
   "name": "jarvis-app",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
-  "description": "Jarvis personal — Fase 0 (diagnóstico)",
+  "description": "Jarvis personal — v0.1 (Fase 1)",
   "scripts": {
     "sync": "cap sync android"
   },

@@ -1,0 +1,379 @@
+/* Pantallas de Jarvis. Cada vista devuelve HTML (todo dato pasa por J.esc)
+   y declara sus acciones; main.js las conecta por delegación (data-act). */
+(function () {
+  'use strict';
+  const J = window.J;
+  const CFG = window.JARVIS_CONFIG;
+  const e = J.esc;
+
+  const ORB = '<svg width="60" height="60" viewBox="0 0 64 64" aria-hidden="true" style="flex:0 0 auto"><circle cx="32" cy="32" r="30" fill="none" stroke="#4cc2ff" stroke-opacity=".3"/><circle cx="32" cy="32" r="22" fill="none" stroke="#4cc2ff" stroke-width="1.5" stroke-dasharray="40 12 20 12"/><circle cx="32" cy="32" r="11" fill="#4cc2ff"/></svg>';
+  const MAS = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+  const ATRAS = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
+
+  const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+  const etiquetaFuente = (f) => (f === 'trabajo' ? 'Trabajo' : 'Personal');
+
+  function pronto(fase, titulo, texto) {
+    return `<section class="card pronto"><h2>${e(titulo)} · llega en la Fase ${fase}</h2><p>${e(texto)}</p></section>`;
+  }
+
+  function cabSimple(titulo, volver) {
+    return `<header class="cab">${volver ? `<a href="${volver}" class="volver" aria-label="Volver">${ATRAS}</a>` : ''}<h1 style="flex:1">${e(titulo)}</h1></header>`;
+  }
+
+  J.vistas = {};
+
+  // ------------------------------------------------------------------
+  // Vincular
+  // ------------------------------------------------------------------
+  J.vistas.vincular = {
+    tabs: false,
+    html() {
+      return `
+        <header class="cab"><div><p class="fecha">JARVIS · ${e(CFG.version)}</p><h1>Vincular este dispositivo</h1></div></header>
+        <section class="card">
+          <p class="sub" style="margin:0">Pega el token que te llegó a tu Gmail al ejecutar <b>crearDispositivo()</b> en Apps Script. Se guarda solo en este dispositivo.</p>
+          <form data-form="vincular">
+            <label class="lbl" for="v-token">Token</label>
+            <input class="inp" id="v-token" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+            <details style="margin-top:10px"><summary class="sub" style="cursor:pointer">URL del backend</summary>
+              <label class="lbl" for="v-url">URL de Apps Script (/exec)</label>
+              <input class="inp" id="v-url" type="url" value="${e(J.sesion.url())}">
+            </details>
+            <div style="margin-top:14px"><button class="btn" type="submit" style="width:100%">Vincular</button></div>
+          </form>
+          <p class="vacio" id="v-res"></p>
+        </section>`;
+    },
+    forms: {
+      async vincular(f) {
+        const token = J.$('#v-token').value.trim();
+        const url = J.$('#v-url').value.trim() || CFG.execUrl;
+        const res = J.$('#v-res');
+        res.textContent = 'Probando…';
+        try {
+          const d = await J.api('ping', {}, { url: url, token: token });
+          J.sesion.guardar(url, token);
+          J.toast('Vinculado como ' + d.dispositivo.nombre);
+          location.hash = '#inicio';
+        } catch (err) { res.textContent = err.message; }
+      }
+    }
+  };
+
+  // ------------------------------------------------------------------
+  // Inicio
+  // ------------------------------------------------------------------
+  function htmlInicio(r) {
+    const ahora = new Date();
+    const nombre = (r && r.nombre) || 'Jean Paul';
+    let resumen = 'Cargando tu día…';
+    let proxima = '<p class="vacio">Cargando…</p>';
+    let hoy = '';
+
+    if (r) {
+      const p = r.proxima;
+      const deHoy = p && J.claveDia(new Date(p.inicio)) === J.claveDia(ahora);
+      resumen = r.hoy.total
+        ? `Hoy tienes ${plural(r.hoy.total, 'reunión', 'reuniones')}${r.hoy.trabajo ? ` (${r.hoy.trabajo} de trabajo)` : ''}. ` +
+          (deHoy ? `La próxima empieza ${J.enCuanto(p.inicio)}.` : 'Ya no te quedan más por hoy.')
+        : 'Hoy no tienes reuniones en tu agenda.';
+
+      proxima = p
+        ? `<div class="fila"><span class="barra ${e(p.fuente)}"></span><div class="grow"><p class="titulo">${e(p.titulo)}</p>
+             <p class="sub">${J.hora(p.inicio)}–${J.hora(p.fin)} · ${etiquetaFuente(p.fuente)}${deHoy ? '' : ' · ' + e(J.cabFecha(new Date(p.inicio)).toLowerCase())}</p></div>
+             <span class="pill ${p.fuente === 'personal' ? 'personal' : ''}">${e(J.enCuanto(p.inicio))}</span></div>`
+        : '<p class="vacio">No tienes reuniones en los próximos 7 días.</p>';
+      if (!r.calTrabajoVisible) proxima += '<p class="vacio">No veo tu calendario del trabajo: revisa que esté compartido con tu Gmail.</p>';
+
+      hoy = `<section class="card"><h2>Hoy</h2><div class="cifras">
+          <div class="cifra"><b>${r.hoy.total}</b><span>reuniones</span></div>
+          <div class="cifra"><b>${r.hoy.trabajo}</b><span>de trabajo</span></div>
+          <div class="cifra"><b>${r.hoy.personal}</b><span>personales</span></div></div>
+          ${r.hoy.todoElDia.length ? `<div>${r.hoy.todoElDia.map((t) => `<span class="pill gris">${e(t)}</span>`).join(' ')}</div>` : ''}
+        </section>`;
+    }
+
+    const actualizado = J.LS.get('cache_resumen_ts', 0);
+    return `
+      <header class="cab">
+        <div><p class="fecha">${e(J.cabFecha(ahora))} · ${J.hora(ahora.getTime())}</p><h1>${e(J.saludo(ahora))}, ${e(nombre.split(' ')[0])}</h1></div>
+        <div class="cab-acc"><a href="#sos" class="sos" aria-label="Emergencia">SOS</a><a href="#ajustes" class="avatar" aria-label="Ajustes">${e(nombre.slice(0, 1).toUpperCase())}${e((nombre.split(' ')[1] || '').slice(0, 1).toUpperCase())}</a></div>
+      </header>
+      <a href="#voz" class="card jarvis">${ORB}<div><p class="kicker">JARVIS · RESUMEN</p><p>${e(resumen)}</p></div></a>
+      <div class="grid2">
+        <section class="card"><div class="fila"><h2 class="grow">Próxima reunión</h2><a href="#agenda" style="font-size:13px;text-decoration:none">Agenda</a></div>${proxima}</section>
+        ${hoy}
+      </div>
+      <section class="card"><h2>Nota rápida</h2>
+        <form data-form="nota" class="form-fila">
+          <label for="nota-rapida" class="sr">Nota rápida</label>
+          <input id="nota-rapida" class="inp" placeholder="Escribe y guarda…" autocomplete="off">
+          <button class="icono-btn" type="submit" aria-label="Guardar nota">${MAS}</button>
+        </form>
+      </section>
+      <div class="grid2">
+        ${pronto(4, 'Actividad', 'Pasos del día con el sensor del celular, calorías y caminatas con GPS.')}
+        ${pronto(3, 'Aprender', 'Tus cursos y tarjetas de repaso.')}
+      </div>
+      <p class="vacio" style="text-align:center">${actualizado ? 'Actualizado ' + J.hora(actualizado) + ' · ' : ''}<a href="#" data-act="refrescar">Actualizar</a></p>`;
+  }
+
+  J.vistas.inicio = {
+    tabs: true,
+    html() { return htmlInicio(J.LS.get('cache_resumen', null)); },
+    async cargar(pintar) {
+      const r = await J.api('inicio.resumen');
+      J.LS.set('cache_resumen', r);
+      J.LS.set('cache_resumen_ts', Date.now());
+      pintar(htmlInicio(r));
+    },
+    acciones: {
+      refrescar(el, ev, ctx) { ev.preventDefault(); ctx.recargar(); }
+    },
+    forms: {
+      async nota() {
+        const inp = J.$('#nota-rapida');
+        const cuerpo = inp.value.trim();
+        if (!cuerpo) return;
+        inp.disabled = true;
+        try {
+          await J.api('notas.guardar', { cuerpo: cuerpo, origen: 'texto' });
+          inp.value = '';
+          J.toast('Nota guardada');
+        } catch (err) { J.toast(err.message, true); }
+        inp.disabled = false;
+      }
+    }
+  };
+
+  // ------------------------------------------------------------------
+  // Agenda
+  // ------------------------------------------------------------------
+  const agendaEstado = { dia: 0, filtro: 'todas', cache: {} };
+
+  function htmlAgenda(eventos) {
+    const hoy = J.inicioDia(new Date());
+    const dias = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(hoy.getTime() + i * 86400000);
+      dias.push(`<button type="button" class="dia ${i === agendaEstado.dia ? 'on' : ''}" data-act="dia" data-i="${i}"><span>${e(J.diaCorto(d))}</span><b>${e(J.diaNum(d))}</b></button>`);
+    }
+    const filtros = ['todas', 'trabajo', 'personal'].map((f) =>
+      `<button type="button" class="btn ${agendaEstado.filtro === f ? '' : 'sec'}" style="min-height:36px;padding:0 14px;border-radius:999px;font-size:13px" data-act="filtro" data-f="${f}">${f === 'todas' ? 'Todas' : etiquetaFuente(f)}</button>`).join('');
+
+    let cuerpo = '<p class="cargando">Cargando…</p>';
+    if (eventos) {
+      const lista = eventos.filter((x) => agendaEstado.filtro === 'todas' || x.fuente === agendaEstado.filtro);
+      const todoDia = lista.filter((x) => x.todoElDia);
+      const conHora = lista.filter((x) => !x.todoElDia);
+      const filas = [];
+      conHora.forEach((x, i) => {
+        if (i > 0) {
+          const finPrev = Math.max.apply(null, conHora.slice(0, i).map((y) => y.fin));
+          const hueco = x.inicio - finPrev;
+          if (hueco >= 30 * 60000) {
+            const h = Math.floor(hueco / 3600000), m = Math.round((hueco % 3600000) / 60000);
+            filas.push(`<div class="libre"><span class="hora">${J.hora(finPrev)}</span>Libre · ${h ? h + ' h ' : ''}${m ? m + ' min' : ''}</div>`);
+          }
+        }
+        filas.push(`<div class="evento"><span class="hora">${J.hora(x.inicio)}<br>${J.hora(x.fin)}</span><span class="barra ${e(x.fuente)}"></span>
+          <div class="grow" style="min-width:0"><p class="titulo" style="font-size:15px">${e(x.titulo || '(sin título)')}</p><p class="sub">${etiquetaFuente(x.fuente)}${x.lugar ? ' · ' + e(x.lugar) : ''}</p></div></div>`);
+      });
+      cuerpo = (todoDia.length ? `<div>${todoDia.map((t) => `<span class="pill gris">${e(t.titulo)}</span>`).join(' ')}</div>` : '') +
+        (filas.length ? filas.join('') : '<p class="vacio">Sin reuniones este día.</p>');
+    }
+
+    return `${cabSimple('Agenda')}
+      <div class="dias">${dias.join('')}</div>
+      <div class="form-fila" style="gap:8px">${filtros}</div>
+      <div style="display:flex;flex-direction:column;gap:8px">${cuerpo}</div>
+      <p class="vacio">Las reuniones del trabajo se ven como "Ocupado" porque TiendaPago solo comparte libre/ocupado fuera de la empresa. Crear eventos y avisos llegan en la Fase 2.</p>`;
+  }
+
+  J.vistas.agenda = {
+    tabs: true,
+    html() { return htmlAgenda(agendaEstado.cache[agendaEstado.dia] || null); },
+    async cargar(pintar) {
+      const i = agendaEstado.dia;
+      const desde = J.inicioDia(new Date(), i);
+      const r = await J.api('agenda.listar', { desde: desde.toISOString(), hasta: new Date(desde.getTime() + 86400000).toISOString() });
+      agendaEstado.cache[i] = r.eventos;
+      if (agendaEstado.dia === i) pintar(htmlAgenda(r.eventos));
+    },
+    acciones: {
+      dia(el, ev, ctx) { agendaEstado.dia = Number(el.dataset.i); ctx.recargar(); },
+      filtro(el, ev, ctx) { agendaEstado.filtro = el.dataset.f; ctx.repintar(); }
+    }
+  };
+
+  // ------------------------------------------------------------------
+  // Notas (solo lectura en la Fase 1)
+  // ------------------------------------------------------------------
+  function htmlNotas(notas) {
+    const lista = notas
+      ? (notas.length
+        ? notas.map((n) => `<article class="card" style="gap:6px"><div class="fila"><p class="titulo grow" style="font-size:15px">${e(n.titulo)}</p><span class="fecha">${e(J.cabFecha(new Date(n.editado)))}</span></div><p class="sub" style="white-space:pre-line">${e(n.cuerpo)}</p></article>`).join('')
+        : '<p class="vacio">Aún no tienes notas. Guarda una desde Inicio.</p>')
+      : '<p class="cargando">Cargando…</p>';
+    return `${cabSimple('Notas')}${lista}${pronto(3, 'Notas completas', 'Editar, etiquetas, búsqueda, dictar por voz y la sección Aprender.')}`;
+  }
+  J.vistas.notas = {
+    tabs: true,
+    html() { return htmlNotas(null); },
+    async cargar(pintar) { const r = await J.api('notas.listar', { limite: 30 }); pintar(htmlNotas(r.notas)); }
+  };
+
+  // ------------------------------------------------------------------
+  // Pantallas de fases siguientes
+  // ------------------------------------------------------------------
+  J.vistas.voz = {
+    tabs: true,
+    html() {
+      return `${cabSimple('Jarvis')}
+        <section class="card" style="align-items:center;text-align:center;padding:28px 16px">${ORB.replace('width="60" height="60"', 'width="140" height="140"')}
+          <p class="kicker">VOZ</p><p class="sub">La conversación por voz y los comandos llegan en la Fase 6. La prueba de voz de la Fase 0 sigue en Ajustes › Diagnóstico.</p></section>`;
+    }
+  };
+  J.vistas.actividad = {
+    tabs: true,
+    html() { return `${cabSimple('Actividad')}${pronto(4, 'Pasos y calorías', 'Pasos de todo el día con el sensor del celular, calorías estimadas con tu peso y caminatas con GPS que no se cortan al apagar la pantalla.')}`; }
+  };
+  J.vistas.aprender = {
+    tabs: true,
+    html() { return `${cabSimple('Aprender', '#notas')}${pronto(3, 'Aprender', 'Cursos, tarjetas de repaso espaciado y racha de estudio.')}`; }
+  };
+
+  // ------------------------------------------------------------------
+  // SOS provisional (el automático llega en la Fase 5)
+  // ------------------------------------------------------------------
+  J.vistas.sos = {
+    tabs: false,
+    html() {
+      return `${cabSimple('Emergencia', '#inicio')}
+        <section class="card alerta"><p class="titulo">El SOS automático todavía no está activo</p>
+          <p class="sub">Llega en la Fase 5 (aviso a tus contactos con tu ubicación). Por ahora, en una emergencia usa estos números:</p></section>
+        <a class="tel" href="tel:105">Llamar al 105 · Policía</a>
+        <a class="tel sec" href="tel:106">Llamar al 106 · SAMU</a>
+        <a class="tel sec" href="tel:116">Llamar al 116 · Bomberos</a>`;
+    }
+  };
+
+  // ------------------------------------------------------------------
+  // Ajustes
+  // ------------------------------------------------------------------
+  let borradorContactos = null;
+  let borradorPerfil = null;
+
+  function leerPerfilDOM() {
+    const v = (id) => { const n = J.$(id); return n ? n.value : ''; };
+    return { nombre: v('#a-nombre'), peso_kg: v('#a-peso'), zancada_cm: v('#a-zancada'), meta_pasos: v('#a-meta') };
+  }
+
+  function htmlContacto(c, i) {
+    return `<div class="contacto" data-contacto="${i}">
+      <div class="form-fila"><label class="sr" for="c-nom-${i}">Nombre</label><input class="inp" id="c-nom-${i}" data-c="nombre" placeholder="Nombre" value="${e(c.nombre)}">
+        <button type="button" class="icono-btn" data-act="quitarContacto" data-i="${i}" aria-label="Quitar contacto" style="color:#ffb3b3;border-color:#5a2a2a">✕</button></div>
+      <label class="sr" for="c-cor-${i}">Correo</label><input class="inp" id="c-cor-${i}" data-c="correo" type="email" placeholder="correo@ejemplo.com" value="${e(c.correo)}">
+      <label class="sr" for="c-cel-${i}">Celular</label><input class="inp" id="c-cel-${i}" data-c="celular" inputmode="tel" placeholder="Celular (51XXXXXXXXX)" value="${e(c.celular)}">
+      <label class="sub" style="display:flex;align-items:center;gap:8px;margin:2px 0 0"><input type="radio" name="principal" data-c="principal" ${c.principal ? 'checked' : ''} style="width:20px;height:20px;accent-color:#d93a3a"> Contacto principal</label>
+    </div>`;
+  }
+
+  function htmlAjustes(a) {
+    if (!a) return `${cabSimple('Ajustes', '#inicio')}<p class="cargando">Cargando…</p>`;
+    const c = Object.assign({}, a.config, borradorPerfil || {});
+    if (!borradorContactos) borradorContactos = a.contactos.map((x) => Object.assign({}, x));
+    const campo = (id, etiqueta, valor, modo, ph) =>
+      `<label class="item" for="${id}"><span class="grow">${e(etiqueta)}</span><input class="campo" id="${id}" inputmode="${modo}" value="${e(valor)}" placeholder="${e(ph || '')}"></label>`;
+    const usoDisp = (d) => d.actual ? '<small style="color:#5fd39a">este dispositivo</small>'
+      : `<small>${d.activo ? (d.ultimo_uso ? 'uso ' + e(J.cabFecha(new Date(d.ultimo_uso)).toLowerCase()) : 'sin uso') : 'revocado'}</small>`;
+
+    return `${cabSimple('Ajustes', '#inicio')}
+      <h2 class="seccion">PERFIL</h2>
+      <div class="lista">
+        ${campo('a-nombre', 'Nombre', c.nombre, 'text')}
+        ${campo('a-peso', 'Peso (kg)', c.peso_kg, 'decimal', 'Ej. 72')}
+        ${campo('a-zancada', 'Zancada (cm)', c.zancada_cm, 'numeric')}
+        ${campo('a-meta', 'Meta de pasos', c.meta_pasos, 'numeric')}
+      </div>
+
+      <h2 class="seccion">CONTACTOS DE EMERGENCIA</h2>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${borradorContactos.length ? borradorContactos.map(htmlContacto).join('') : '<p class="vacio">Sin contactos. Agrega al menos uno para el SOS.</p>'}
+        ${borradorContactos.length < 5 ? `<button type="button" class="btn sec" data-act="agregarContacto">+ Agregar contacto</button>` : ''}
+      </div>
+      <button type="button" class="btn" data-act="guardarAjustes">Guardar cambios</button>
+
+      <h2 class="seccion">AGENDA</h2>
+      <div class="lista">
+        <div class="item"><span class="grow"><span>Google · personal</span><small>${e(a.calendarios.personal.nombre)} · lectura y escritura</small></span><span class="punto" style="background:#f5b54a"></span></div>
+        <div class="item"><span class="grow"><span>Trabajo · TiendaPago</span><small>${e(a.calendarios.trabajo.id)} · ${a.calendarios.trabajo.visible ? 'visible (solo libre/ocupado)' : 'no visible: compártelo con tu Gmail'}</small></span><span class="punto" style="background:${a.calendarios.trabajo.visible ? '#4cc2ff' : '#d93a3a'}"></span></div>
+      </div>
+
+      <h2 class="seccion">SEGURIDAD</h2>
+      <div class="lista">
+        <div class="item"><span class="grow"><span>Protección de ubicación</span><small>Llega en la Fase 5</small></span></div>
+        <a class="item" href="diag.html" style="color:inherit;text-decoration:none"><span class="grow"><span>Diagnóstico (Fase 0)</span><small>Pruebas de pasos, ubicación, voz y SOS de prueba</small></span><span style="color:#4cc2ff">Abrir</span></a>
+      </div>
+
+      <h2 class="seccion">DISPOSITIVOS VINCULADOS</h2>
+      <div class="lista">${a.dispositivos.map((d) => `<div class="item"><span class="grow"><span>${e(d.nombre)}</span></span>${usoDisp(d)}</div>`).join('')}</div>
+
+      <button type="button" class="btn peligro" data-act="desvincular">Desvincular este dispositivo</button>
+      <p class="vacio" style="text-align:center">Jarvis ${e(CFG.version)} · datos en tu Google Sheet personal</p>`;
+  }
+
+  function leerContactosDOM() {
+    return Array.from(document.querySelectorAll('[data-contacto]')).map((n) => ({
+      nombre: n.querySelector('[data-c="nombre"]').value.trim(),
+      correo: n.querySelector('[data-c="correo"]').value.trim(),
+      celular: n.querySelector('[data-c="celular"]').value.trim(),
+      principal: n.querySelector('[data-c="principal"]').checked,
+      activo: true
+    }));
+  }
+
+  J.vistas.ajustes = {
+    tabs: false,
+    html() { return htmlAjustes(J.LS.get('cache_ajustes', null)); },
+    async cargar(pintar) {
+      const a = await J.api('ajustes.leer');
+      J.LS.set('cache_ajustes', a);
+      borradorContactos = null;
+      borradorPerfil = null;
+      pintar(htmlAjustes(a));
+    },
+    salir() { borradorContactos = null; borradorPerfil = null; },
+    acciones: {
+      agregarContacto(el, ev, ctx) {
+        borradorPerfil = leerPerfilDOM();
+        borradorContactos = leerContactosDOM();
+        borradorContactos.push({ nombre: '', correo: '', celular: '', principal: borradorContactos.length === 0, activo: true });
+        ctx.repintar();
+      },
+      quitarContacto(el, ev, ctx) {
+        borradorPerfil = leerPerfilDOM();
+        borradorContactos = leerContactosDOM();
+        borradorContactos.splice(Number(el.dataset.i), 1);
+        ctx.repintar();
+      },
+      async guardarAjustes(el, ev, ctx) {
+        const contactos = leerContactosDOM().filter((x) => x.nombre || x.correo || x.celular);
+        const config = leerPerfilDOM();
+        el.disabled = true;
+        try {
+          await J.api('ajustes.guardar', { config: config, contactos: contactos });
+          J.LS.del('cache_resumen');
+          J.toast('Ajustes guardados');
+          ctx.recargar();
+        } catch (err) { J.toast(err.message, true); el.disabled = false; }
+      },
+      desvincular() {
+        if (!window.confirm('¿Desvincular este dispositivo? Tendrás que pegar el token otra vez.')) return;
+        J.sesion.salir();
+        location.hash = '#vincular';
+      }
+    }
+  };
+})();
