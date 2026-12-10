@@ -15,7 +15,7 @@
   }
 
   /** Función pura: arma la lista de avisos. Exportada para poder probarla. */
-  function construir(eventos, cfg, ahora) {
+  function construir(eventos, cfg, ahora, aprender) {
     const out = [];
     const usados = {};
     const unico = (id) => { while (usados[id]) id++; usados[id] = true; return id; };
@@ -56,6 +56,17 @@
         out.push({ id: unico(950000 + Number(md[1]) * 100 + Number(md[0])), title: 'Jarvis · tu día', body: body, at: at, extra: { ruta: '#inicio' } });
       }
     }
+    if (aprender && /^\d{2}:\d{2}$/.test(cfg.repasoHora || '')) {
+      const [hh, mm] = cfg.repasoHora.split(':').map(Number);
+      (aprender.pendientesPorDia || []).forEach((n, i) => {
+        if (!n || i >= DIAS) return;
+        const dia = J.inicioDia(new Date(ahora), i).getTime();
+        const at = dia + (hh * 60 + mm) * 60000;
+        if (at <= ahora + 30000) return;
+        const md = J.claveDia(new Date(dia)).split('/');
+        out.push({ id: unico(960000 + Number(md[1]) * 100 + Number(md[0])), title: 'Jarvis · repaso', body: `Tienes ${n} ${n === 1 ? 'tarjeta' : 'tarjetas'} por repasar.`, at: at, extra: { ruta: '#repaso' } });
+      });
+    }
     return out.sort((a, b) => a.at - b.at);
   }
 
@@ -75,8 +86,11 @@
         try { await Notif.createChannel({ id: CANAL, name: 'Reuniones', description: 'Avisos antes de cada reunión y resumen del día', importance: 5, vibration: true, visibility: 1 }); } catch (e) { /* ya existe */ }
 
         const ahora = Date.now();
-        const r = await J.api('agenda.listar', { desde: new Date(ahora).toISOString(), hasta: new Date(ahora + DIAS * 86400000).toISOString() });
-        const lista = construir(r.eventos, r.avisos, ahora);
+        const [r, apr] = await Promise.all([
+          J.api('agenda.listar', { desde: new Date(ahora).toISOString(), hasta: new Date(ahora + DIAS * 86400000).toISOString() }),
+          J.api('aprender.resumen').catch(() => null)
+        ]);
+        const lista = construir(r.eventos, r.avisos, ahora, apr);
 
         const previos = J.LS.get('avisos_ids', []);
         if (previos.length) { try { await Notif.cancel({ notifications: previos.map((id) => ({ id: id })) }); } catch (e) { /* nada que cancelar */ } }

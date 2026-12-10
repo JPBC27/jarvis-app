@@ -21,13 +21,15 @@
   async function mostrar(forzar) {
     let n = nombreDesdeHash();
     if (!J.sesion.vinculado() && n !== 'vincular') { n = 'vincular'; if (location.hash !== '#vincular') { location.replace('#vincular'); return; } }
+    if (J.sesion.vinculado() && n === 'vincular') { location.replace('#inicio'); return; }
     if (actual && actual.salir && n !== nombreActual) actual.salir();
     const cambio = n !== nombreActual;
     actual = J.vistas[n];
     nombreActual = n;
 
     tabs.hidden = !actual.tabs;
-    tabs.querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.dataset.tab === n || (n === 'aprender' && a.dataset.tab === 'notas')));
+    const grupo = { aprender: 'notas', nota: 'notas', curso: 'notas', tarjetas: 'notas', tarjeta: 'notas', repaso: 'notas', evento: 'agenda' };
+    tabs.querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (grupo[n] || n)));
 
     vista.innerHTML = actual.html();
     if (cambio) window.scrollTo(0, 0);
@@ -52,6 +54,13 @@
     if (fn) fn(el, ev, ctx);
   });
 
+  vista.addEventListener('input', (ev) => {
+    const el = ev.target.closest('[data-input]');
+    if (!el || !actual || !actual.entradas) return;
+    const fn = actual.entradas[el.dataset.input];
+    if (fn) fn(el, ev, ctx);
+  });
+
   vista.addEventListener('submit', (ev) => {
     const f = ev.target.closest('form[data-form]');
     if (!f || !actual || !actual.forms) return;
@@ -65,7 +74,7 @@
   // Al volver a la app, refrescar lo que se ve (agenda y resumen cambian con la hora).
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
-    if (actual && actual.cargar && nombreActual !== 'ajustes' && nombreActual !== 'evento') mostrar(false);
+    if (actual && actual.cargar && ['ajustes', 'evento', 'nota', 'curso', 'tarjeta', 'repaso'].indexOf(nombreActual) < 0) mostrar(false);
     if (J.avisos) J.avisos.sincronizar(false);
   });
 

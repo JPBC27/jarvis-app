@@ -22,6 +22,7 @@
   }
 
   J.vistas = {};
+  J.ui = { pronto: pronto, cabSimple: cabSimple, ORB: ORB, MAS: MAS, ATRAS: ATRAS, plural: plural };
 
   // ------------------------------------------------------------------
   // Vincular
@@ -115,9 +116,19 @@
       </section>
       <div class="grid2">
         ${pronto(4, 'Actividad', 'Pasos del día con el sensor del celular, calorías y caminatas con GPS.')}
-        ${pronto(3, 'Aprender', 'Tus cursos y tarjetas de repaso.')}
+        ${htmlAprenderInicio(r && r.aprender)}
       </div>
       <p class="vacio" style="text-align:center">${actualizado ? 'Actualizado ' + J.hora(actualizado) + ' · ' : ''}<a href="#" data-act="refrescar">Actualizar</a></p>`;
+  }
+
+  function htmlAprenderInicio(ap) {
+    if (!ap) return '<section class="card"><h2>Aprender</h2><p class="vacio">Cargando…</p></section>';
+    const c = ap.cursoActivo;
+    return `<a href="#aprender" class="card" style="text-decoration:none;color:inherit">
+      <div class="fila"><h2 class="grow">Seguir aprendiendo</h2>${c ? `<span class="fecha" style="color:#4cc2ff">${c.progreso}%</span>` : ''}</div>
+      ${c ? `<p class="titulo" style="font-size:15px">${e(c.nombre)}</p><div class="prog"><span style="width:${c.progreso}%"></span></div>` : '<p class="vacio">Agrega tu primer curso.</p>'}
+      <p class="sub" style="margin:0">${ap.pendientes ? plural(ap.pendientes, 'tarjeta', 'tarjetas') + ' por repasar hoy' : (ap.totalTarjetas ? 'Repaso al día ✓' : 'Sin tarjetas de repaso todavía')}${ap.racha ? ' · racha de ' + plural(ap.racha, 'día', 'días') : ''}</p>
+    </a>`;
   }
 
   J.vistas.inicio = {
@@ -299,23 +310,6 @@
   };
 
   // ------------------------------------------------------------------
-  // Notas (solo lectura en la Fase 1)
-  // ------------------------------------------------------------------
-  function htmlNotas(notas) {
-    const lista = notas
-      ? (notas.length
-        ? notas.map((n) => `<article class="card" style="gap:6px"><div class="fila"><p class="titulo grow" style="font-size:15px">${e(n.titulo)}</p><span class="fecha">${e(J.cabFecha(new Date(n.editado)))}</span></div><p class="sub" style="white-space:pre-line">${e(n.cuerpo)}</p></article>`).join('')
-        : '<p class="vacio">Aún no tienes notas. Guarda una desde Inicio.</p>')
-      : '<p class="cargando">Cargando…</p>';
-    return `${cabSimple('Notas')}${lista}${pronto(3, 'Notas completas', 'Editar, etiquetas, búsqueda, dictar por voz y la sección Aprender.')}`;
-  }
-  J.vistas.notas = {
-    tabs: true,
-    html() { return htmlNotas(null); },
-    async cargar(pintar) { const r = await J.api('notas.listar', { limite: 30 }); pintar(htmlNotas(r.notas)); }
-  };
-
-  // ------------------------------------------------------------------
   // Pantallas de fases siguientes
   // ------------------------------------------------------------------
   J.vistas.voz = {
@@ -330,11 +324,6 @@
     tabs: true,
     html() { return `${cabSimple('Actividad')}${pronto(4, 'Pasos y calorías', 'Pasos de todo el día con el sensor del celular, calorías estimadas con tu peso y caminatas con GPS que no se cortan al apagar la pantalla.')}`; }
   };
-  J.vistas.aprender = {
-    tabs: true,
-    html() { return `${cabSimple('Aprender', '#notas')}${pronto(3, 'Aprender', 'Cursos, tarjetas de repaso espaciado y racha de estudio.')}`; }
-  };
-
   // ------------------------------------------------------------------
   // SOS provisional (el automático llega en la Fase 5)
   // ------------------------------------------------------------------
@@ -360,7 +349,8 @@
     const v = (id) => { const n = J.$(id); return n ? n.value : ''; };
     return {
       nombre: v('#a-nombre'), peso_kg: v('#a-peso'), zancada_cm: v('#a-zancada'), meta_pasos: v('#a-meta'),
-      aviso_min: v('#a-aviso'), resumen_hora: J.$('#a-resumen-on') && !J.$('#a-resumen-on').checked ? '' : v('#a-resumen')
+      aviso_min: v('#a-aviso'), resumen_hora: J.$('#a-resumen-on') && !J.$('#a-resumen-on').checked ? '' : v('#a-resumen'),
+      repaso_hora: J.$('#a-repaso-on') && !J.$('#a-repaso-on').checked ? '' : v('#a-repaso')
     };
   }
 
@@ -376,7 +366,7 @@
 
   function htmlAjustes(a) {
     if (!a) return `${cabSimple('Ajustes', '#inicio')}<p class="cargando">Cargando…</p>`;
-    const c = Object.assign({ aviso_min: '10', resumen_hora: '07:30' }, a.config, borradorPerfil || {});
+    const c = Object.assign({ aviso_min: '10', resumen_hora: '07:30', repaso_hora: '20:00' }, a.config, borradorPerfil || {});
     if (!borradorContactos) borradorContactos = a.contactos.map((x) => Object.assign({}, x));
     const campo = (id, etiqueta, valor, modo, ph) =>
       `<label class="item" for="${id}"><span class="grow">${e(etiqueta)}</span><input class="campo" id="${id}" inputmode="${modo}" value="${e(valor)}" placeholder="${e(ph || '')}"></label>`;
@@ -405,6 +395,8 @@
           </select></label>
         <div class="item"><label for="a-resumen-on" style="display:flex;flex-direction:row;align-items:center;gap:10px;flex:1"><input type="checkbox" id="a-resumen-on" ${c.resumen_hora ? 'checked' : ''} style="width:20px;height:20px;accent-color:#4cc2ff"> Resumen del día a las</label>
           <label class="sr" for="a-resumen">Hora del resumen</label><input id="a-resumen" type="time" class="campo" style="width:auto;color-scheme:dark" value="${e(c.resumen_hora || '07:30')}"></div>
+        <div class="item"><label for="a-repaso-on" style="display:flex;flex-direction:row;align-items:center;gap:10px;flex:1"><input type="checkbox" id="a-repaso-on" ${c.repaso_hora ? 'checked' : ''} style="width:20px;height:20px;accent-color:#4cc2ff"> Recordar repaso a las</label>
+          <label class="sr" for="a-repaso">Hora del recordatorio de repaso</label><input id="a-repaso" type="time" class="campo" style="width:auto;color-scheme:dark" value="${e(c.repaso_hora || '20:00')}"></div>
         ${J.avisos && J.avisos.nativo
           ? `<div class="item"><span class="grow"><span>Estado</span><small>${e(J.LS.get('avisos_estado', 'sin programar'))}${J.LS.get('avisos_ts', 0) ? ' · ' + J.hora(J.LS.get('avisos_ts', 0)) : ''}</small></span><button type="button" class="btn sec" style="min-height:36px" data-act="probarAviso">Probar</button></div>`
           : '<div class="item"><small>Los avisos suenan en la app del celular.</small></div>'}

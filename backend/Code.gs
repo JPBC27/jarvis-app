@@ -1,5 +1,5 @@
 /**
- * Jarvis · backend (Fase 2)
+ * Jarvis · backend (Fase 3)
  * Script vinculado al Google Sheet "Jarvis_DB" de la cuenta personal.
  *
  * Al pegar esta versión:
@@ -49,7 +49,8 @@ const CONFIG_DEF = {
   retencion_dias: '30',
   zona_horaria: ZONA,
   aviso_min: '10',                 // minutos antes de cada reunión (0 = sin aviso)
-  resumen_hora: '07:30'            // resumen del día en el celular ('' = sin resumen)
+  resumen_hora: '07:30',           // resumen del día en el celular ('' = sin resumen)
+  repaso_hora: '20:00'             // aviso de tarjetas pendientes ('' = sin aviso)
 };
 
 // =====================================================================
@@ -71,6 +72,7 @@ function setupSheets() {
 
   // Config: la columna valor va como texto (si no, Sheets convierte '07:30' en una hora).
   ss.getSheetByName('Config').getRange('B:B').setNumberFormat('@');
+  ss.getSheetByName('Tarjetas').getRange('H:H').setNumberFormat('@'); // proxima_fecha como texto YYYY-MM-DD
   // Agrega las claves que falten, sin pisar las existentes.
   const actuales = _configLeer();
   const faltan = Object.keys(CONFIG_DEF).filter(function (k) { return !(k in actuales); })
@@ -143,7 +145,7 @@ function revisarCalendarioCorporativo() {
 // =====================================================================
 
 function doGet() {
-  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.2.0', hora: _ahora() } });
+  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.3.0', hora: _ahora() } });
 }
 
 function doPost(e) {
@@ -189,6 +191,17 @@ const ACCIONES = {
   'ajustes.guardar': _ajustesGuardar,
   'notas.guardar': _notaGuardar,
   'notas.listar': _notasListar,
+  'notas.borrar': _notaBorrar,
+  'aprender.resumen': _aprenderResumen,
+  'cursos.listar': _cursosListar,
+  'cursos.guardar': _cursoGuardar,
+  'cursos.borrar': _cursoBorrar,
+  'tarjetas.listar': _tarjetasListar,
+  'tarjetas.pendientes': _tarjetasPendientes,
+  'tarjetas.guardar': _tarjetaGuardar,
+  'tarjetas.borrar': _tarjetaBorrar,
+  'tarjetas.calificar': _tarjetaCalificar,
+  'estudio.registrar': _estudioRegistrar,
   // Fase 0 (diagnóstico)
   'log': function (d) { _log0(d.prueba, d.resultado, d.detalle); return { guardado: true }; },
   'ubicacion.lote': _ubicacionLote,
@@ -218,7 +231,8 @@ function _inicioResumen() {
     },
     proxima: proxima,
     calTrabajoVisible: !!_calTrabajo(),
-    meta_pasos: Number(cfg.meta_pasos) || 8000
+    meta_pasos: Number(cfg.meta_pasos) || 8000,
+    aprender: _aprenderResumen()
   };
 }
 
@@ -299,7 +313,12 @@ function _avisosConfig() {
   const cfg = _configLeer();
   const min = cfg.aviso_min === undefined || cfg.aviso_min === '' ? Number(CONFIG_DEF.aviso_min) : Number(cfg.aviso_min);
   const hora = cfg.resumen_hora === undefined ? CONFIG_DEF.resumen_hora : String(cfg.resumen_hora);
-  return { min: isFinite(min) ? min : 10, resumenHora: /^\d{2}:\d{2}$/.test(hora) ? hora : '' };
+  const rep = cfg.repaso_hora === undefined ? CONFIG_DEF.repaso_hora : String(cfg.repaso_hora);
+  return {
+    min: isFinite(min) ? min : 10,
+    resumenHora: /^\d{2}:\d{2}$/.test(hora) ? hora : '',
+    repasoHora: /^\d{2}:\d{2}$/.test(rep) ? rep : ''
+  };
 }
 
 /** Valida y arma fechas del evento. Fechas en 'YYYY-MM-DD' y horas en 'HH:MM' (hora de Lima). */
@@ -398,7 +417,7 @@ function _ajustesLeer(d, dev) {
 }
 
 function _ajustesGuardar(d) {
-  const permitidas = ['nombre', 'peso_kg', 'zancada_cm', 'meta_pasos', 'voz_id', 'calendarios_google', 'aviso_min', 'resumen_hora'];
+  const permitidas = ['nombre', 'peso_kg', 'zancada_cm', 'meta_pasos', 'voz_id', 'calendarios_google', 'aviso_min', 'resumen_hora', 'repaso_hora'];
   const cambios = {};
   const c = d.config || {};
   permitidas.forEach(function (k) { if (k in c) cambios[k] = String(c[k] == null ? '' : c[k]).trim().slice(0, 300); });
@@ -419,6 +438,7 @@ function _ajustesGuardar(d) {
 
   if ('aviso_min' in cambios && ['0', '5', '10', '15', '30'].indexOf(cambios.aviso_min) < 0) throw new Error('Aviso inválido');
   if ('resumen_hora' in cambios && cambios.resumen_hora !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cambios.resumen_hora)) throw new Error('Hora del resumen inválida');
+  if ('repaso_hora' in cambios && cambios.repaso_hora !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cambios.repaso_hora)) throw new Error('Hora del repaso inválida');
 
   let contactos = null;
   if (Array.isArray(d.contactos)) {
@@ -461,30 +481,195 @@ function _ajustesGuardar(d) {
 }
 
 // =====================================================================
-// Notas (nota rápida de Inicio; el módulo completo llega en la Fase 3)
+// Notas
 // =====================================================================
+
+/** '#Trabajo, python  #ideas' → '#trabajo #python #ideas' */
+function _etiquetas(v) {
+  const vistas = {};
+  return String(v || '').split(/[\s,;]+/).map(function (t) { return t.replace(/^#+/, '').toLowerCase().trim(); })
+    .filter(function (t) { if (!t || vistas[t]) return false; vistas[t] = true; return true; })
+    .slice(0, 10).map(function (t) { return '#' + t.slice(0, 30); }).join(' ');
+}
 
 function _notaGuardar(d) {
   const cuerpo = String(d.cuerpo || '').trim().slice(0, 5000);
   if (!cuerpo) throw new Error('La nota está vacía');
   const titulo = String(d.titulo || '').trim().slice(0, 120) || cuerpo.split('\n')[0].slice(0, 60);
-  const etiquetas = String(d.etiquetas || '').trim().slice(0, 200);
+  const etiquetas = _etiquetas(d.etiquetas);
+  const ahora = new Date();
+  if (d.id) {
+    _actualizar('Notas', d.id, { editado_ts: ahora, titulo: titulo, cuerpo: cuerpo, etiquetas: etiquetas }, function (r) {
+      if (_norm(r.borrado) === 'si') throw new Error('La nota fue borrada');
+    });
+    return { id: d.id, titulo: titulo };
+  }
   const origen = d.origen === 'voz' ? 'voz' : 'texto';
   const id = _id('nota');
-  const ahora = new Date();
   _append('Notas', [[id, ahora, ahora, titulo, cuerpo, etiquetas, origen, String(d.evento_id || ''), 'NO']]);
   return { id: id, titulo: titulo };
 }
 
+function _notaBorrar(d) {
+  _actualizar('Notas', d.id, { borrado: 'SI', editado_ts: new Date() });
+  return { borrado: true };
+}
+
 function _notasListar(d) {
-  const lim = Math.min(Number(d.limite) || 50, 200);
+  const lim = Math.min(Number(d.limite) || 300, 500);
   return {
     notas: _filas('Notas').filter(function (r) { return _norm(r.borrado) !== 'si'; })
       .sort(function (a, b) { return new Date(b.editado_ts) - new Date(a.editado_ts); })
       .slice(0, lim)
       .map(function (r) {
-        return { id: r.id, titulo: String(r.titulo), cuerpo: String(r.cuerpo), etiquetas: String(r.etiquetas), origen: r.origen, editado: new Date(r.editado_ts).getTime() };
+        return { id: r.id, titulo: String(r.titulo), cuerpo: String(r.cuerpo), etiquetas: String(r.etiquetas), origen: String(r.origen), editado: new Date(r.editado_ts).getTime() };
       })
+  };
+}
+
+// =====================================================================
+// Aprender: cursos, tarjetas (repaso espaciado) y estudio
+// =====================================================================
+
+function _cursosListar() {
+  return {
+    cursos: _filas('Cursos').filter(function (r) { return _norm(r.activo) !== 'no'; })
+      .sort(function (a, b) { return (Number(a.orden) || 0) - (Number(b.orden) || 0); })
+      .map(_curso)
+  };
+}
+
+function _curso(r) {
+  return { id: r.id, nombre: String(r.nombre), plataforma: String(r.plataforma), url: String(r.url), progreso: Number(r.progreso_pct) || 0, siguiente: String(r.siguiente) };
+}
+
+function _cursoGuardar(d) {
+  const nombre = String(d.nombre || '').trim().slice(0, 120);
+  if (!nombre) throw new Error('Ponle un nombre al curso');
+  const progreso = Math.round(Number(d.progreso));
+  if (!(progreso >= 0 && progreso <= 100)) throw new Error('El progreso va de 0 a 100');
+  const url = String(d.url || '').trim().slice(0, 500);
+  if (url && !/^https?:\/\//i.test(url)) throw new Error('El enlace debe empezar con http:// o https://');
+  const datos = { nombre: nombre, plataforma: String(d.plataforma || '').trim().slice(0, 60), url: url, progreso_pct: progreso, siguiente: String(d.siguiente || '').trim().slice(0, 200) };
+  if (d.id) { _actualizar('Cursos', d.id, datos); return { id: d.id }; }
+  const id = _id('curso');
+  _append('Cursos', [[id, datos.nombre, datos.plataforma, datos.url, datos.progreso_pct, datos.siguiente, 'SI', Date.now()]]);
+  return { id: id };
+}
+
+function _cursoBorrar(d) { _actualizar('Cursos', d.id, { activo: 'NO' }); return { borrado: true }; }
+
+/** proxima_fecha puede volver de Sheets como fecha: se normaliza a 'YYYY-MM-DD'. */
+function _diaTxt(v) {
+  if (v instanceof Date) return _fmt(v, 'yyyy-MM-dd');
+  return String(v || '').slice(0, 10);
+}
+
+function _hoyTxt(offsetDias) {
+  return _fmt(new Date(Date.now() + (offsetDias || 0) * 86400000), 'yyyy-MM-dd');
+}
+
+function _tarjeta(r) {
+  return {
+    id: r.id, etiqueta: String(r.etiqueta), frente: String(r.frente), reverso: String(r.reverso),
+    intervalo: Number(r.intervalo_dias) || 0, repeticiones: Number(r.repeticiones) || 0,
+    facilidad: Number(r.facilidad) || 2.5, proxima: _diaTxt(r.proxima_fecha) || _hoyTxt()
+  };
+}
+
+function _tarjetasActivas() {
+  return _filas('Tarjetas').filter(function (r) { return _norm(r.activo) !== 'no'; }).map(_tarjeta);
+}
+
+function _tarjetasListar() { return { tarjetas: _tarjetasActivas() }; }
+
+function _tarjetasPendientes(d) {
+  const hoy = _hoyTxt();
+  const etiqueta = d && d.etiqueta ? _etiquetas(d.etiqueta) : '';
+  const todas = _tarjetasActivas().filter(function (t) { return t.proxima <= hoy && (!etiqueta || t.etiqueta === etiqueta); });
+  todas.sort(function (a, b) { return a.proxima < b.proxima ? -1 : a.proxima > b.proxima ? 1 : 0; });
+  return { tarjetas: todas.slice(0, 100), total: todas.length };
+}
+
+function _tarjetaGuardar(d) {
+  const frente = String(d.frente || '').trim().slice(0, 1000);
+  const reverso = String(d.reverso || '').trim().slice(0, 2000);
+  if (!frente || !reverso) throw new Error('La tarjeta necesita pregunta y respuesta');
+  const etiqueta = _etiquetas(d.etiqueta).split(' ')[0] || '';
+  if (d.id) { _actualizar('Tarjetas', d.id, { frente: frente, reverso: reverso, etiqueta: etiqueta }); return { id: d.id }; }
+  const id = _id('tarj');
+  _append('Tarjetas', [[id, etiqueta, frente, reverso, 2.5, 0, 0, _hoyTxt(), new Date(), 'SI']]);
+  return { id: id };
+}
+
+function _tarjetaBorrar(d) { _actualizar('Tarjetas', d.id, { activo: 'NO' }); return { borrado: true }; }
+
+/** Repaso espaciado (SM-2 simplificado, sección 10 del doc). */
+function _siguienteRepaso(t, calificacion) {
+  let facilidad = t.facilidad, intervalo = t.intervalo, rep = t.repeticiones;
+  if (calificacion === 'otra') {
+    intervalo = 0; rep = 0; facilidad = Math.max(1.3, facilidad - 0.2);
+  } else {
+    let base = rep === 0 ? 1 : rep === 1 ? 3 : Math.round(Math.max(intervalo, 1) * facilidad);
+    if (calificacion === 'facil') { base = Math.max(base + 1, Math.round(base * 1.3)); facilidad = facilidad + 0.15; }
+    intervalo = Math.min(base, 365); rep = rep + 1;
+  }
+  return { facilidad: Math.round(facilidad * 100) / 100, intervalo: intervalo, repeticiones: rep, proxima: _hoyTxt(intervalo) };
+}
+
+function _tarjetaCalificar(d) {
+  const cal = String(d.calificacion || '');
+  if (['otra', 'bien', 'facil'].indexOf(cal) < 0) throw new Error('Calificación inválida');
+  const fila = _filas('Tarjetas').filter(function (r) { return r.id === d.id && _norm(r.activo) !== 'no'; })[0];
+  if (!fila) throw new Error('Tarjeta no encontrada');
+  const n = _siguienteRepaso(_tarjeta(fila), cal);
+  _actualizar('Tarjetas', d.id, { facilidad: n.facilidad, intervalo_dias: n.intervalo, repeticiones: n.repeticiones, proxima_fecha: n.proxima });
+  _append('Repasos', [[new Date(), d.id, cal, n.intervalo]]);
+  return { proxima: n.proxima, intervalo: n.intervalo };
+}
+
+function _estudioRegistrar(d) {
+  const minutos = Math.round(Number(d.minutos));
+  if (!(minutos >= 1 && minutos <= 600)) throw new Error('Minutos entre 1 y 600');
+  const id = _id('est');
+  _append('Estudio', [[id, new Date(), minutos, String(d.curso_id || ''), String(d.nota || '').slice(0, 300)]]);
+  return { id: id };
+}
+
+/** Resumen para Inicio, Aprender y los avisos: pendientes, minutos de hoy, racha y curso activo. */
+function _aprenderResumen() {
+  const hoy = _hoyTxt();
+  const tarjetas = _tarjetasActivas();
+  const pendientesPorDia = [];
+  for (let i = 0; i < 7; i++) {
+    const dia = _hoyTxt(i);
+    pendientesPorDia.push(tarjetas.filter(function (t) { return t.proxima <= dia; }).length);
+  }
+
+  // Días con estudio: sesiones registradas o tarjetas repasadas.
+  const dias = {};
+  let minutosHoy = 0;
+  _filas('Estudio').forEach(function (r) {
+    const dd = _fmt(new Date(r.inicio_ts), 'yyyy-MM-dd');
+    dias[dd] = true;
+    if (dd === hoy) minutosHoy += Number(r.minutos) || 0;
+  });
+  let repasosHoy = 0;
+  _filas('Repasos').forEach(function (r) {
+    const dd = _fmt(new Date(r.ts), 'yyyy-MM-dd');
+    dias[dd] = true;
+    if (dd === hoy) repasosHoy++;
+  });
+  let racha = 0;
+  for (let i = dias[hoy] ? 0 : 1; i < 400; i++) {
+    if (dias[_hoyTxt(-i)]) racha++; else break;
+  }
+
+  const cursos = _cursosListar().cursos;
+  const activo = cursos.filter(function (c) { return c.progreso < 100; })[0] || null;
+  return {
+    pendientes: pendientesPorDia[0], pendientesPorDia: pendientesPorDia, totalTarjetas: tarjetas.length,
+    minutosHoy: minutosHoy, repasosHoy: repasosHoy, racha: racha, cursoActivo: activo, cursos: cursos.length
   };
 }
 
@@ -607,9 +792,38 @@ function _append(nombre, filas) {
   if (nombre === 'Config') CacheService.getScriptCache().remove('config');
 }
 
+/** Cambia columnas de la fila cuyo id (columna A) coincide. `validar` recibe la fila actual. */
+function _actualizar(nombre, id, cambios, validar) {
+  if (!id) throw new Error('Falta el id');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = _hoja(nombre);
+    const datos = sh.getDataRange().getValues();
+    const cab = datos[0];
+    for (let i = 1; i < datos.length; i++) {
+      if (String(datos[i][0]) === String(id)) {
+        if (validar) {
+          const o = {}; cab.forEach(function (c, k) { o[c] = datos[i][k]; });
+          validar(o);
+        }
+        Object.keys(cambios).forEach(function (col) {
+          const k = cab.indexOf(col);
+          if (k < 0) throw new Error('Columna desconocida: ' + col);
+          sh.getRange(i + 1, k + 1).setValue(cambios[col]);
+        });
+        return;
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  throw new Error('No encontrado');
+}
+
 function _logApi(accion, dev, ok, ms, error) {
   // Solo se registran errores y acciones de escritura, para no llenar la hoja con lecturas.
-  if (ok && /^(ping|inicio\..*|agenda\.listar|ajustes\.leer|notas\.listar|log)$/.test(String(accion))) return;
+  if (ok && /^(ping|inicio\..*|agenda\.listar|ajustes\.leer|log|.*\.(listar|pendientes|resumen))$/.test(String(accion))) return;
   try {
     _append('Log', [[new Date(), String(accion || ''), dev ? dev.id : '', ok ? 'SI' : 'NO', ms, String(error || '').slice(0, 500)]]);
   } catch (e) { /* el log nunca debe romper la respuesta */ }
