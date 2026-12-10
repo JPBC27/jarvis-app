@@ -64,8 +64,11 @@
 
   // Al volver a la app, refrescar lo que se ve (agenda y resumen cambian con la hora).
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && actual && actual.cargar && nombreActual !== 'ajustes') mostrar(false);
+    if (document.hidden) return;
+    if (actual && actual.cargar && nombreActual !== 'ajustes' && nombreActual !== 'evento') mostrar(false);
+    if (J.avisos) J.avisos.sincronizar(false);
   });
 
+  if (J.avisos) { J.avisos.init(); J.avisos.sincronizar(false); }
   mostrar(false);
 })();

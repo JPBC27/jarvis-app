@@ -38,6 +38,12 @@
     return new Date(base.getTime() + (n || 0) * 86400000);
   };
 
+  /** 'YYYY-MM-DD' en hora de Lima (para <input type="date">). */
+  J.fechaISO = (ms) => {
+    const p = fClave.formatToParts(new Date(ms)).reduce((o, x) => (o[x.type] = x.value, o), {});
+    return `${p.year}-${p.month}-${p.day}`;
+  };
+
   J.saludo = (d) => {
     const h = Number(fmt({ hour: '2-digit', hour12: false }).format(d));
     return h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches';

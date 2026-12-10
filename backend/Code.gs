@@ -1,5 +1,5 @@
 /**
- * Jarvis · backend (Fase 1)
+ * Jarvis · backend (Fase 2)
  * Script vinculado al Google Sheet "Jarvis_DB" de la cuenta personal.
  *
  * Al pegar esta versión:
@@ -47,7 +47,9 @@ const CONFIG_DEF = {
   cal_trabajo: CAL_TRABAJO,
   proteccion_activa: 'NO',         // se activa en la Fase 5
   retencion_dias: '30',
-  zona_horaria: ZONA
+  zona_horaria: ZONA,
+  aviso_min: '10',                 // minutos antes de cada reunión (0 = sin aviso)
+  resumen_hora: '07:30'            // resumen del día en el celular ('' = sin resumen)
 };
 
 // =====================================================================
@@ -67,7 +69,9 @@ function setupSheets() {
     }
   });
 
-  // Config: agrega las claves que falten, sin pisar las existentes.
+  // Config: la columna valor va como texto (si no, Sheets convierte '07:30' en una hora).
+  ss.getSheetByName('Config').getRange('B:B').setNumberFormat('@');
+  // Agrega las claves que falten, sin pisar las existentes.
   const actuales = _configLeer();
   const faltan = Object.keys(CONFIG_DEF).filter(function (k) { return !(k in actuales); })
     .map(function (k) { return [k, CONFIG_DEF[k]]; });
@@ -139,7 +143,7 @@ function revisarCalendarioCorporativo() {
 // =====================================================================
 
 function doGet() {
-  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.1.0', hora: _ahora() } });
+  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.2.0', hora: _ahora() } });
 }
 
 function doPost(e) {
@@ -174,9 +178,13 @@ const ACCIONES = {
   'agenda.listar': function (d) {
     const desde = d.desde ? new Date(d.desde) : _inicioDia(new Date());
     const hasta = d.hasta ? new Date(d.hasta) : new Date(desde.getTime() + 86400000);
+    if (!(hasta > desde)) throw new Error('Rango inválido');
     if (hasta - desde > 62 * 86400000) throw new Error('Rango máximo: 62 días');
-    return { eventos: _eventos(desde, hasta) };
+    return { eventos: _eventos(desde, hasta), avisos: _avisosConfig() };
   },
+  'agenda.crear': _agendaCrear,
+  'agenda.editar': _agendaEditar,
+  'agenda.borrar': _agendaBorrar,
   'ajustes.leer': _ajustesLeer,
   'ajustes.guardar': _ajustesGuardar,
   'notas.guardar': _notaGuardar,
@@ -224,13 +232,17 @@ function _eventos(desde, hasta) {
   String(cfg.calendarios_google || '').split(',').map(function (s) { return s.trim(); }).filter(String)
     .forEach(function (id) { const c = CalendarApp.getCalendarById(id); if (c) personales.push(c); });
 
-  personales.forEach(function (cal) {
+  personales.forEach(function (cal, i) {
     cal.getEvents(desde, hasta).forEach(function (e) {
       const clave = e.getId() + '|' + e.getStartTime().getTime();
       if (vistos[clave]) return;
       vistos[clave] = true;
       if (_rechazado(e)) return;
-      out.push(_evento(e, 'personal'));
+      const ev = _evento(e, 'personal');
+      // Solo se editan eventos propios, no recurrentes, del calendario principal.
+      ev.editable = i === 0 && !e.isRecurringEvent() && _soyDueno(e);
+      ev.recurrente = e.isRecurringEvent();
+      out.push(ev);
     });
   });
 
@@ -241,6 +253,7 @@ function _eventos(desde, hasta) {
       // TiendaPago solo comparte libre/ocupado: sin título real.
       if (!ev.titulo || /^(ocupado|busy)$/i.test(ev.titulo)) ev.titulo = 'Ocupado · trabajo';
       ev.lugar = '';
+      ev.editable = false;
       out.push(ev);
     });
   }
@@ -261,6 +274,10 @@ function _evento(e, fuente) {
   };
 }
 
+function _soyDueno(e) {
+  try { return e.isOwnedByMe(); } catch (err) { return true; }
+}
+
 function _rechazado(e) {
   try { return e.getMyStatus() === CalendarApp.GuestStatus.NO; } catch (err) { return false; }
 }
@@ -272,6 +289,78 @@ function _calTrabajo() {
     try { CalendarApp.subscribeToCalendar(id); cal = CalendarApp.getCalendarById(id); } catch (err) { cal = null; }
   }
   return cal;
+}
+
+// =====================================================================
+// Agenda: crear, editar y borrar (solo calendario personal principal)
+// =====================================================================
+
+function _avisosConfig() {
+  const cfg = _configLeer();
+  const min = cfg.aviso_min === undefined || cfg.aviso_min === '' ? Number(CONFIG_DEF.aviso_min) : Number(cfg.aviso_min);
+  const hora = cfg.resumen_hora === undefined ? CONFIG_DEF.resumen_hora : String(cfg.resumen_hora);
+  return { min: isFinite(min) ? min : 10, resumenHora: /^\d{2}:\d{2}$/.test(hora) ? hora : '' };
+}
+
+/** Valida y arma fechas del evento. Fechas en 'YYYY-MM-DD' y horas en 'HH:MM' (hora de Lima). */
+function _fechasEvento(d) {
+  const fecha = String(d.fecha || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new Error('Fecha inválida');
+  const hoy = _inicioDia(new Date());
+  const dia = new Date(fecha + 'T00:00:00-05:00');
+  if (dia < new Date(hoy.getTime() - 86400000)) throw new Error('No se pueden crear eventos en el pasado');
+  if (dia > new Date(hoy.getTime() + 400 * 86400000)) throw new Error('Fecha demasiado lejana');
+  if (d.todoElDia) return { todoElDia: true, dia: new Date(fecha + 'T12:00:00-05:00') };
+
+  const hi = String(d.horaInicio || ''), hf = String(d.horaFin || '');
+  if (!/^\d{2}:\d{2}$/.test(hi) || !/^\d{2}:\d{2}$/.test(hf)) throw new Error('Hora inválida');
+  const inicio = new Date(fecha + 'T' + hi + ':00-05:00');
+  let fin = new Date(fecha + 'T' + hf + ':00-05:00');
+  if (fin <= inicio) fin = new Date(fin.getTime() + 86400000); // termina después de medianoche
+  if (fin - inicio > 24 * 3600000) throw new Error('Un evento no puede durar más de 24 h');
+  return { todoElDia: false, inicio: inicio, fin: fin };
+}
+
+function _tituloEvento(d) {
+  const t = String(d.titulo || '').trim().slice(0, 200);
+  if (!t) throw new Error('Ponle un título al evento');
+  return t;
+}
+
+function _agendaCrear(d) {
+  const titulo = _tituloEvento(d);
+  const f = _fechasEvento(d);
+  const cal = CalendarApp.getDefaultCalendar();
+  const opciones = {};
+  const lugar = String(d.lugar || '').trim().slice(0, 200);
+  if (lugar) opciones.location = lugar;
+  const ev = f.todoElDia ? cal.createAllDayEvent(titulo, f.dia, opciones) : cal.createEvent(titulo, f.inicio, f.fin, opciones);
+  return { evento: Object.assign(_evento(ev, 'personal'), { editable: true }) };
+}
+
+function _eventoPropio(id) {
+  const ev = id ? CalendarApp.getDefaultCalendar().getEventById(String(id)) : null;
+  if (!ev) throw new Error('Evento no encontrado');
+  if (ev.isRecurringEvent()) throw new Error('Los eventos que se repiten se editan en Google Calendar');
+  if (!_soyDueno(ev)) throw new Error('Solo puedes editar eventos que creaste tú');
+  return ev;
+}
+
+function _agendaEditar(d) {
+  const ev = _eventoPropio(d.id);
+  const titulo = _tituloEvento(d);
+  const f = _fechasEvento(d);
+  if (ev.getTitle() !== titulo) ev.setTitle(titulo);
+  if ('lugar' in d) ev.setLocation(String(d.lugar || '').trim().slice(0, 200));
+  if (f.todoElDia) ev.setAllDayDate(f.dia);
+  else ev.setTime(f.inicio, f.fin);
+  return { evento: Object.assign(_evento(ev, 'personal'), { editable: true }) };
+}
+
+function _agendaBorrar(d) {
+  const ev = _eventoPropio(d.id);
+  ev.deleteEvent();
+  return { borrado: true };
 }
 
 // =====================================================================
@@ -309,7 +398,7 @@ function _ajustesLeer(d, dev) {
 }
 
 function _ajustesGuardar(d) {
-  const permitidas = ['nombre', 'peso_kg', 'zancada_cm', 'meta_pasos', 'voz_id', 'calendarios_google'];
+  const permitidas = ['nombre', 'peso_kg', 'zancada_cm', 'meta_pasos', 'voz_id', 'calendarios_google', 'aviso_min', 'resumen_hora'];
   const cambios = {};
   const c = d.config || {};
   permitidas.forEach(function (k) { if (k in c) cambios[k] = String(c[k] == null ? '' : c[k]).trim().slice(0, 300); });
@@ -327,6 +416,9 @@ function _ajustesGuardar(d) {
     const m = Number(cambios.meta_pasos);
     if (!(m >= 1000 && m <= 50000)) throw new Error('Meta fuera de rango (1 000–50 000)');
   }
+
+  if ('aviso_min' in cambios && ['0', '5', '10', '15', '30'].indexOf(cambios.aviso_min) < 0) throw new Error('Aviso inválido');
+  if ('resumen_hora' in cambios && cambios.resumen_hora !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cambios.resumen_hora)) throw new Error('Hora del resumen inválida');
 
   let contactos = null;
   if (Array.isArray(d.contactos)) {
@@ -347,6 +439,7 @@ function _ajustesGuardar(d) {
   try {
     if (Object.keys(cambios).length) {
       const sh = _hoja('Config');
+      sh.getRange('B:B').setNumberFormat('@');
       const datos = sh.getDataRange().getValues();
       Object.keys(cambios).forEach(function (k) {
         let fila = -1;
@@ -493,7 +586,10 @@ function _configLeer() {
   const c = cache.get('config');
   if (c) return JSON.parse(c);
   const o = {};
-  _filas('Config').forEach(function (r) { o[_norm(r.clave)] = r.valor; });
+  _filas('Config').forEach(function (r) {
+    // Una hora guardada antes como fecha (07:30 → 1899-12-30 07:30) se devuelve como texto.
+    o[_norm(r.clave)] = r.valor instanceof Date ? Utilities.formatDate(r.valor, ZONA, 'HH:mm') : r.valor;
+  });
   cache.put('config', JSON.stringify(o), 300);
   return o;
 }

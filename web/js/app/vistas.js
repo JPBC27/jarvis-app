@@ -55,6 +55,7 @@
           const d = await J.api('ping', {}, { url: url, token: token });
           J.sesion.guardar(url, token);
           J.toast('Vinculado como ' + d.dispositivo.nombre);
+          if (J.avisos) J.avisos.sincronizar(true);
           location.hash = '#inicio';
         } catch (err) { res.textContent = err.message; }
       }
@@ -177,18 +178,21 @@
             filas.push(`<div class="libre"><span class="hora">${J.hora(finPrev)}</span>Libre · ${h ? h + ' h ' : ''}${m ? m + ' min' : ''}</div>`);
           }
         }
-        filas.push(`<div class="evento"><span class="hora">${J.hora(x.inicio)}<br>${J.hora(x.fin)}</span><span class="barra ${e(x.fuente)}"></span>
-          <div class="grow" style="min-width:0"><p class="titulo" style="font-size:15px">${e(x.titulo || '(sin título)')}</p><p class="sub">${etiquetaFuente(x.fuente)}${x.lugar ? ' · ' + e(x.lugar) : ''}</p></div></div>`);
+        const tocable = x.fuente === 'personal';
+        filas.push(`<${tocable ? 'button type="button"' : 'div'} class="evento${tocable ? ' tocable' : ''}"${tocable ? ` data-act="editar" data-id="${e(x.id)}" data-ini="${x.inicio}"` : ''}><span class="hora">${J.hora(x.inicio)}<br>${J.hora(x.fin)}</span><span class="barra ${e(x.fuente)}"></span>
+          <span class="grow" style="min-width:0;text-align:left"><span class="titulo" style="font-size:15px;display:block">${e(x.titulo || '(sin título)')}</span><span class="sub" style="display:block">${etiquetaFuente(x.fuente)}${x.lugar ? ' · ' + e(x.lugar) : ''}${x.recurrente ? ' · se repite' : ''}</span></span></${tocable ? 'button' : 'div'}>`);
       });
-      cuerpo = (todoDia.length ? `<div>${todoDia.map((t) => `<span class="pill gris">${e(t.titulo)}</span>`).join(' ')}</div>` : '') +
+      cuerpo = (todoDia.length ? `<div>${todoDia.map((t) => t.fuente === 'personal'
+        ? `<button type="button" class="pill gris" style="border:0;cursor:pointer" data-act="editar" data-id="${e(t.id)}" data-ini="${t.inicio}">${e(t.titulo)}</button>`
+        : `<span class="pill gris">${e(t.titulo)}</span>`).join(' ')}</div>` : '') +
         (filas.length ? filas.join('') : '<p class="vacio">Sin reuniones este día.</p>');
     }
 
-    return `${cabSimple('Agenda')}
+    return `<header class="cab"><h1 style="flex:1">Agenda</h1><a href="#evento" class="icono-btn" aria-label="Nuevo evento" data-act="nuevo">${MAS}</a></header>
       <div class="dias">${dias.join('')}</div>
       <div class="form-fila" style="gap:8px">${filtros}</div>
       <div style="display:flex;flex-direction:column;gap:8px">${cuerpo}</div>
-      <p class="vacio">Las reuniones del trabajo se ven como "Ocupado" porque TiendaPago solo comparte libre/ocupado fuera de la empresa. Crear eventos y avisos llegan en la Fase 2.</p>`;
+      <p class="vacio">Las reuniones del trabajo se ven como "Ocupado" porque TiendaPago solo comparte libre/ocupado fuera de la empresa. Toca un evento personal para editarlo.</p>`;
   }
 
   J.vistas.agenda = {
@@ -203,7 +207,94 @@
     },
     acciones: {
       dia(el, ev, ctx) { agendaEstado.dia = Number(el.dataset.i); ctx.recargar(); },
-      filtro(el, ev, ctx) { agendaEstado.filtro = el.dataset.f; ctx.repintar(); }
+      filtro(el, ev, ctx) { agendaEstado.filtro = el.dataset.f; ctx.repintar(); },
+      nuevo(el, ev) { ev.preventDefault(); eventoEdicion = null; eventoDiaBase = agendaEstado.dia; location.hash = '#evento'; },
+      editar(el) {
+        const lista = agendaEstado.cache[agendaEstado.dia] || [];
+        const x = lista.find((y) => String(y.id) === el.dataset.id && String(y.inicio) === el.dataset.ini);
+        if (!x) return;
+        if (!x.editable) { J.toast(x.recurrente ? 'Los eventos que se repiten se editan en Google Calendar.' : 'Este evento solo se puede editar en Google Calendar.'); return; }
+        eventoEdicion = x;
+        location.hash = '#evento';
+      }
+    }
+  };
+
+  /** Vacía la caché de la agenda (después de crear, editar o borrar). */
+  J.agendaInvalidar = () => { agendaEstado.cache = {}; J.LS.del('cache_resumen'); };
+
+  // ------------------------------------------------------------------
+  // Evento: crear / editar / borrar (calendario personal)
+  // ------------------------------------------------------------------
+  let eventoEdicion = null;
+  let eventoDiaBase = 0;
+
+  function horaRedonda(ms) {
+    const d = new Date(Math.ceil(ms / 3600000) * 3600000);
+    return J.hora(d.getTime());
+  }
+
+  function htmlEvento() {
+    const x = eventoEdicion;
+    const base = J.inicioDia(new Date(), eventoDiaBase).getTime();
+    const inicioDef = eventoDiaBase === 0 ? Date.now() : base + 9 * 3600000;
+    const fecha = x ? J.fechaISO(x.inicio) : J.fechaISO(base);
+    const hi = x && !x.todoElDia ? J.hora(x.inicio) : horaRedonda(inicioDef);
+    const hf = x && !x.todoElDia ? J.hora(x.fin) : horaRedonda(inicioDef + 3600000);
+    const todo = !!(x && x.todoElDia);
+    return `${cabSimple(x ? 'Editar evento' : 'Nuevo evento', '#agenda')}
+      <form data-form="evento" class="card" style="gap:4px">
+        <label class="lbl" for="ev-titulo">Título</label>
+        <input class="inp" id="ev-titulo" maxlength="200" required value="${e(x ? x.titulo : '')}" placeholder="Ej. Cena con Darlene">
+        <label class="lbl" for="ev-fecha">Fecha</label>
+        <input class="inp" id="ev-fecha" type="date" required value="${e(fecha)}">
+        <label class="sub" style="display:flex;align-items:center;gap:10px;margin:10px 0 4px;min-height:32px"><input type="checkbox" id="ev-todo" data-act="todoDia" ${todo ? 'checked' : ''} style="width:20px;height:20px;accent-color:#4cc2ff"> Todo el día</label>
+        <div id="ev-horas" class="form-fila" ${todo ? 'hidden' : ''}>
+          <div style="flex:1"><label class="lbl" for="ev-ini">Inicio</label><input class="inp" id="ev-ini" type="time" value="${e(hi)}"></div>
+          <div style="flex:1"><label class="lbl" for="ev-fin">Fin</label><input class="inp" id="ev-fin" type="time" value="${e(hf)}"></div>
+        </div>
+        <label class="lbl" for="ev-lugar">Lugar (opcional)</label>
+        <input class="inp" id="ev-lugar" maxlength="200" value="${e(x ? x.lugar : '')}">
+        <button class="btn" type="submit" style="margin-top:14px">${x ? 'Guardar cambios' : 'Crear evento'}</button>
+      </form>
+      ${x ? '<button type="button" class="btn peligro" data-act="borrarEvento">Borrar evento</button>' : ''}
+      <p class="vacio">Se guarda en tu Google Calendar personal. ${J.avisos && J.avisos.nativo ? 'Los avisos se actualizan solos.' : 'Los avisos suenan en el celular.'}</p>`;
+  }
+
+  async function trasCambio(msg) {
+    J.agendaInvalidar();
+    J.toast(msg);
+    eventoEdicion = null;
+    location.hash = '#agenda';
+    if (J.avisos) J.avisos.sincronizar(true);
+  }
+
+  J.vistas.evento = {
+    tabs: false,
+    html() { return htmlEvento(); },
+    salir() { eventoEdicion = null; eventoDiaBase = 0; },
+    acciones: {
+      todoDia(el) { J.$('#ev-horas').hidden = el.checked; },
+      async borrarEvento(el) {
+        if (!eventoEdicion || !window.confirm('¿Borrar "' + eventoEdicion.titulo + '"?')) return;
+        el.disabled = true;
+        try { await J.api('agenda.borrar', { id: eventoEdicion.id }); await trasCambio('Evento borrado'); }
+        catch (err) { J.toast(err.message, true); el.disabled = false; }
+      }
+    },
+    forms: {
+      async evento(f) {
+        const btn = f.querySelector('button[type=submit]');
+        const datos = {
+          titulo: J.$('#ev-titulo').value, fecha: J.$('#ev-fecha').value, todoElDia: J.$('#ev-todo').checked,
+          horaInicio: J.$('#ev-ini').value, horaFin: J.$('#ev-fin').value, lugar: J.$('#ev-lugar').value
+        };
+        btn.disabled = true;
+        try {
+          if (eventoEdicion) { datos.id = eventoEdicion.id; await J.api('agenda.editar', datos); await trasCambio('Evento actualizado'); }
+          else { await J.api('agenda.crear', datos); await trasCambio('Evento creado'); }
+        } catch (err) { J.toast(err.message, true); btn.disabled = false; }
+      }
     }
   };
 
@@ -267,7 +358,10 @@
 
   function leerPerfilDOM() {
     const v = (id) => { const n = J.$(id); return n ? n.value : ''; };
-    return { nombre: v('#a-nombre'), peso_kg: v('#a-peso'), zancada_cm: v('#a-zancada'), meta_pasos: v('#a-meta') };
+    return {
+      nombre: v('#a-nombre'), peso_kg: v('#a-peso'), zancada_cm: v('#a-zancada'), meta_pasos: v('#a-meta'),
+      aviso_min: v('#a-aviso'), resumen_hora: J.$('#a-resumen-on') && !J.$('#a-resumen-on').checked ? '' : v('#a-resumen')
+    };
   }
 
   function htmlContacto(c, i) {
@@ -282,7 +376,7 @@
 
   function htmlAjustes(a) {
     if (!a) return `${cabSimple('Ajustes', '#inicio')}<p class="cargando">Cargando…</p>`;
-    const c = Object.assign({}, a.config, borradorPerfil || {});
+    const c = Object.assign({ aviso_min: '10', resumen_hora: '07:30' }, a.config, borradorPerfil || {});
     if (!borradorContactos) borradorContactos = a.contactos.map((x) => Object.assign({}, x));
     const campo = (id, etiqueta, valor, modo, ph) =>
       `<label class="item" for="${id}"><span class="grow">${e(etiqueta)}</span><input class="campo" id="${id}" inputmode="${modo}" value="${e(valor)}" placeholder="${e(ph || '')}"></label>`;
@@ -303,6 +397,19 @@
         ${borradorContactos.length ? borradorContactos.map(htmlContacto).join('') : '<p class="vacio">Sin contactos. Agrega al menos uno para el SOS.</p>'}
         ${borradorContactos.length < 5 ? `<button type="button" class="btn sec" data-act="agregarContacto">+ Agregar contacto</button>` : ''}
       </div>
+      <h2 class="seccion">AVISOS</h2>
+      <div class="lista">
+        <label class="item" for="a-aviso"><span class="grow">Avisar antes de cada reunión</span>
+          <select id="a-aviso" class="campo" style="width:auto;background:#0a111b;border:1px solid #1e2b3c;border-radius:8px;padding:6px 8px;color:#cfe6f7">
+            ${['0', '5', '10', '15', '30'].map((m) => `<option value="${m}" ${String(c.aviso_min) === m ? 'selected' : ''}>${m === '0' ? 'No avisar' : m + ' min antes'}</option>`).join('')}
+          </select></label>
+        <div class="item"><label for="a-resumen-on" style="display:flex;flex-direction:row;align-items:center;gap:10px;flex:1"><input type="checkbox" id="a-resumen-on" ${c.resumen_hora ? 'checked' : ''} style="width:20px;height:20px;accent-color:#4cc2ff"> Resumen del día a las</label>
+          <label class="sr" for="a-resumen">Hora del resumen</label><input id="a-resumen" type="time" class="campo" style="width:auto;color-scheme:dark" value="${e(c.resumen_hora || '07:30')}"></div>
+        ${J.avisos && J.avisos.nativo
+          ? `<div class="item"><span class="grow"><span>Estado</span><small>${e(J.LS.get('avisos_estado', 'sin programar'))}${J.LS.get('avisos_ts', 0) ? ' · ' + J.hora(J.LS.get('avisos_ts', 0)) : ''}</small></span><button type="button" class="btn sec" style="min-height:36px" data-act="probarAviso">Probar</button></div>`
+          : '<div class="item"><small>Los avisos suenan en la app del celular.</small></div>'}
+      </div>
+
       <button type="button" class="btn" data-act="guardarAjustes">Guardar cambios</button>
 
       <h2 class="seccion">AGENDA</h2>
@@ -366,8 +473,13 @@
           await J.api('ajustes.guardar', { config: config, contactos: contactos });
           J.LS.del('cache_resumen');
           J.toast('Ajustes guardados');
+          if (J.avisos) await J.avisos.sincronizar(true);
           ctx.recargar();
         } catch (err) { J.toast(err.message, true); el.disabled = false; }
+      },
+      async probarAviso() {
+        try { await J.avisos.probar(); J.toast('Aviso de prueba en 1 minuto: puedes cerrar la app'); }
+        catch (err) { J.toast(err.message, true); }
       },
       desvincular() {
         if (!window.confirm('¿Desvincular este dispositivo? Tendrás que pegar el token otra vez.')) return;
