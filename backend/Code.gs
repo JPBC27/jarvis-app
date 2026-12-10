@@ -1,5 +1,5 @@
 /**
- * Jarvis · backend (Fase 3)
+ * Jarvis · backend (Fase 4)
  * Script vinculado al Google Sheet "Jarvis_DB" de la cuenta personal.
  *
  * Al pegar esta versión:
@@ -73,6 +73,7 @@ function setupSheets() {
   // Config: la columna valor va como texto (si no, Sheets convierte '07:30' en una hora).
   ss.getSheetByName('Config').getRange('B:B').setNumberFormat('@');
   ss.getSheetByName('Tarjetas').getRange('H:H').setNumberFormat('@'); // proxima_fecha como texto YYYY-MM-DD
+  ss.getSheetByName('Actividad_Diaria').getRange('A:A').setNumberFormat('@'); // fecha como texto YYYY-MM-DD
   // Agrega las claves que falten, sin pisar las existentes.
   const actuales = _configLeer();
   const faltan = Object.keys(CONFIG_DEF).filter(function (k) { return !(k in actuales); })
@@ -145,7 +146,7 @@ function revisarCalendarioCorporativo() {
 // =====================================================================
 
 function doGet() {
-  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.3.0', hora: _ahora() } });
+  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.4.0', hora: _ahora() } });
 }
 
 function doPost(e) {
@@ -202,6 +203,9 @@ const ACCIONES = {
   'tarjetas.borrar': _tarjetaBorrar,
   'tarjetas.calificar': _tarjetaCalificar,
   'estudio.registrar': _estudioRegistrar,
+  'actividad.sync': _actividadSync,
+  'actividad.semana': _actividadSemana,
+  'caminata.guardar': _caminataGuardar,
   // Fase 0 (diagnóstico)
   'log': function (d) { _log0(d.prueba, d.resultado, d.detalle); return { guardado: true }; },
   'ubicacion.lote': _ubicacionLote,
@@ -232,7 +236,8 @@ function _inicioResumen() {
     proxima: proxima,
     calTrabajoVisible: !!_calTrabajo(),
     meta_pasos: Number(cfg.meta_pasos) || 8000,
-    aprender: _aprenderResumen()
+    aprender: _aprenderResumen(),
+    actividad: _actividadHoy(cfg)
   };
 }
 
@@ -671,6 +676,156 @@ function _aprenderResumen() {
     pendientes: pendientesPorDia[0], pendientesPorDia: pendientesPorDia, totalTarjetas: tarjetas.length,
     minutosHoy: minutosHoy, repasosHoy: repasosHoy, racha: racha, cursoActivo: activo, cursos: cursos.length
   };
+}
+
+// =====================================================================
+// Actividad: pasos por día y caminatas con GPS
+// =====================================================================
+
+/** Calorías activas estimadas al caminar: 0.5 kcal × kg × km (sección 7 del doc). */
+function _kcalEstimadas(distanciaM, pesoKg) {
+  if (!(pesoKg > 0) || !(distanciaM > 0)) return '';
+  return Math.round(0.5 * pesoKg * distanciaM / 1000);
+}
+
+/** Upsert por fecha. El celular manda sus totales de los últimos días; el servidor completa distancia y kcal. */
+function _actividadSync(d) {
+  const cfg = _configLeer();
+  const peso = Number(cfg.peso_kg) || 0;
+  const zancada = Number(cfg.zancada_cm) || 70;
+  const dias = Array.isArray(d.dias) ? d.dias.slice(0, 31) : [];
+  const hoy = _hoyTxt();
+  const limpios = dias.map(function (x) {
+    const fecha = String(x.fecha || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha > hoy) throw new Error('Fecha inválida: ' + fecha);
+    const pasos = Math.round(Number(x.pasos));
+    if (!(pasos >= 0 && pasos <= 150000)) throw new Error('Pasos fuera de rango el ' + fecha);
+    const fuente = x.fuente_pasos === 'hc' ? 'hc' : 'sensor';
+    let distancia = Number(x.distancia_m);
+    if (!(distancia > 0)) distancia = Math.round(pasos * zancada / 100);
+    let kcal = Number(x.kcal), origen = 'hc';
+    if (!(kcal > 0)) { kcal = _kcalEstimadas(distancia, peso); origen = kcal === '' ? '' : 'estimado'; }
+    return [fecha, pasos, Math.round(distancia), kcal, origen, fuente, new Date()];
+  });
+  if (!limpios.length) return { guardados: 0 };
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = _hoja('Actividad_Diaria');
+    sh.getRange('A:A').setNumberFormat('@');
+    const datos = sh.getDataRange().getValues();
+    const fila = {};
+    for (let i = 1; i < datos.length; i++) fila[_diaTxt(datos[i][0])] = i + 1;
+    limpios.forEach(function (r) {
+      if (fila[r[0]]) sh.getRange(fila[r[0]], 1, 1, r.length).setValues([r]);
+      else { sh.appendRow(r); fila[r[0]] = sh.getLastRow(); }
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  return { guardados: limpios.length };
+}
+
+function _actividadDias(n) {
+  const porFecha = {};
+  _filas('Actividad_Diaria').forEach(function (r) {
+    porFecha[_diaTxt(r.fecha)] = { fecha: _diaTxt(r.fecha), pasos: Number(r.pasos) || 0, distancia_m: Number(r.distancia_m) || 0, kcal: r.kcal === '' ? null : Number(r.kcal), kcal_origen: String(r.kcal_origen || ''), fuente: String(r.fuente_pasos || ''), sync: r.sync_ts ? new Date(r.sync_ts).getTime() : null };
+  });
+  const out = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const f = _hoyTxt(-i);
+    out.push(porFecha[f] || { fecha: f, pasos: null, distancia_m: null, kcal: null, kcal_origen: '', fuente: '', sync: null });
+  }
+  return out;
+}
+
+function _actividadHoy(cfg) {
+  const hoy = _actividadDias(1)[0];
+  return { hoy: hoy, meta: Number(cfg.meta_pasos) || 8000 };
+}
+
+function _actividadSemana() {
+  const cfg = _configLeer();
+  const caminatas = _filas('Caminatas').sort(function (a, b) { return new Date(b.inicio_ts) - new Date(a.inicio_ts); }).slice(0, 10)
+    .map(function (r) {
+      return { id: r.id, inicio: new Date(r.inicio_ts).getTime(), duracion_s: Number(r.duracion_s) || 0, distancia_m: Number(r.distancia_m) || 0, pasos: Number(r.pasos) || 0, velocidad_kmh: Number(r.velocidad_kmh) || 0, kcal: r.kcal === '' ? null : Number(r.kcal), cortada: _norm(r.cortada) === 'si' };
+    });
+  return { dias: _actividadDias(7), meta: Number(cfg.meta_pasos) || 8000, peso: Number(cfg.peso_kg) || null, zancada: Number(cfg.zancada_cm) || 70, caminatas: caminatas };
+}
+
+// --- Caminatas: el servidor recalcula todo desde los puntos (como en Brío) ---
+
+function _haversine(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+}
+
+/** Tabla MET por velocidad (Compendium, tramos de caminata; igual que Brío). */
+function _met(kmh) {
+  if (kmh < 3.2) return 2.0;
+  if (kmh < 4.0) return 2.8;
+  if (kmh < 4.8) return 3.5;
+  if (kmh < 5.5) return 4.3;
+  if (kmh < 6.4) return 5.0;
+  return 7.0;
+}
+
+/** Filtra puntos (precisión > 30 m, menos de 1 s, saltos > 12 km/h) y calcula distancia y tiempo en movimiento. */
+function _calcularCaminata(puntos) {
+  const validos = [];
+  let descartados = 0;
+  puntos.forEach(function (p) {
+    if (!(isFinite(p.lat) && isFinite(p.lon) && isFinite(p.ts))) { descartados++; return; }
+    if (Number(p.acc) > 30) { descartados++; return; }
+    const prev = validos[validos.length - 1];
+    if (prev) {
+      const dt = (p.ts - prev.ts) / 1000;
+      if (dt < 1) { descartados++; return; }
+      const v = _haversine(prev, p) / dt * 3.6;
+      if (v > 12) { descartados++; return; }
+    }
+    validos.push(p);
+  });
+  let distancia = 0, movimiento = 0, maxHueco = 0;
+  for (let i = 1; i < validos.length; i++) {
+    const dt = (validos[i].ts - validos[i - 1].ts) / 1000;
+    const dm = _haversine(validos[i - 1], validos[i]);
+    maxHueco = Math.max(maxHueco, dt);
+    if (dm / dt * 3.6 >= 1) { distancia += dm; movimiento += dt; } // parado (semáforo) no cuenta
+  }
+  return { validos: validos, descartados: descartados, distancia: distancia, movimiento_s: movimiento, maxHueco_s: maxHueco };
+}
+
+function _caminataGuardar(d, dev) {
+  const puntos = (Array.isArray(d.puntos) ? d.puntos : []).slice(0, 20000).map(function (p) {
+    return { ts: Number(p.ts), lat: Number(p.lat), lon: Number(p.lon), acc: Number(p.acc) };
+  }).sort(function (a, b) { return a.ts - b.ts; });
+  const inicio = Number(d.inicio), fin = Number(d.fin);
+  if (!(inicio > 0 && fin > inicio)) throw new Error('Tiempos de la caminata inválidos');
+  if (fin - inicio > 12 * 3600000) throw new Error('Una caminata no puede durar más de 12 h');
+
+  const c = _calcularCaminata(puntos);
+  const peso = Number(_configLeer().peso_kg) || 0;
+  const horas = c.movimiento_s / 3600;
+  const kmh = horas > 0 ? (c.distancia / 1000) / horas : 0;
+  const met = c.distancia > 0 ? _met(kmh) : 0;
+  const kcal = peso > 0 && horas > 0 ? Math.round(met * peso * horas) : '';
+  const pasos = Math.max(0, Math.round(Number(d.pasos) || 0));
+  const precision = c.validos.length ? Math.round(c.validos.reduce(function (s, p) { return s + p.acc; }, 0) / c.validos.length) : '';
+  const cortada = c.maxHueco_s > 600 || !!d.cortada; // 10 min sin puntos = probablemente se cortó
+  const id = _id('cam');
+
+  _append('Caminatas', [[id, new Date(inicio), new Date(fin), Math.round((fin - inicio) / 1000), Math.round(c.distancia), pasos,
+    Math.round(kmh * 10) / 10, met, kcal, precision, puntos.length, cortada ? 'SI' : 'NO']]);
+  // Los puntos quedan en Ubicaciones (origen caminata) para poder auditar el recorrido; se borran a los 30 días.
+  const filas = puntos.filter(function (p) { return isFinite(p.lat) && isFinite(p.lon); })
+    .map(function (p) { return [new Date(p.ts), p.lat, p.lon, isFinite(p.acc) ? p.acc : '', '', '', 'caminata', '', dev.id]; });
+  for (let i = 0; i < filas.length; i += 2000) _append('Ubicaciones', filas.slice(i, i + 2000));
+
+  return { id: id, distancia_m: Math.round(c.distancia), duracion_s: Math.round((fin - inicio) / 1000), movimiento_s: Math.round(c.movimiento_s), velocidad_kmh: Math.round(kmh * 10) / 10, met: met, kcal: kcal === '' ? null : kcal, descartados: c.descartados, cortada: cortada };
 }
 
 // =====================================================================

@@ -28,7 +28,7 @@
     nombreActual = n;
 
     tabs.hidden = !actual.tabs;
-    const grupo = { aprender: 'notas', nota: 'notas', curso: 'notas', tarjetas: 'notas', tarjeta: 'notas', repaso: 'notas', evento: 'agenda' };
+    const grupo = { aprender: 'notas', nota: 'notas', curso: 'notas', tarjetas: 'notas', tarjeta: 'notas', repaso: 'notas', evento: 'agenda', caminata: 'actividad', salud: 'actividad' };
     tabs.querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (grupo[n] || n)));
 
     vista.innerHTML = actual.html();
@@ -74,10 +74,11 @@
   // Al volver a la app, refrescar lo que se ve (agenda y resumen cambian con la hora).
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
-    if (actual && actual.cargar && ['ajustes', 'evento', 'nota', 'curso', 'tarjeta', 'repaso'].indexOf(nombreActual) < 0) mostrar(false);
+    if (actual && actual.cargar && ['ajustes', 'evento', 'nota', 'curso', 'tarjeta', 'repaso', 'caminata', 'salud'].indexOf(nombreActual) < 0) mostrar(false);
     if (J.avisos) J.avisos.sincronizar(false);
   });
 
   if (J.avisos) { J.avisos.init(); J.avisos.sincronizar(false); }
+  if (J.actividad) J.actividad.arrancar();
   mostrar(false);
 })();

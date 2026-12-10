@@ -115,10 +115,31 @@
         </form>
       </section>
       <div class="grid2">
-        ${pronto(4, 'Actividad', 'Pasos del día con el sensor del celular, calorías y caminatas con GPS.')}
+        ${htmlActividadInicio(r && r.actividad)}
         ${htmlAprenderInicio(r && r.aprender)}
       </div>
       <p class="vacio" style="text-align:center">${actualizado ? 'Actualizado ' + J.hora(actualizado) + ' · ' : ''}<a href="#" data-act="refrescar">Actualizar</a></p>`;
+  }
+
+  function htmlActividadInicio(a) {
+    if (!a) return '<section class="card"><h2>Actividad</h2><p class="vacio">Cargando…</p></section>';
+    const hoy = a.hoy || {};
+    const local = J.LS.get('act_local', null);
+    let pasos = hoy.pasos;
+    if (local && local.hoy != null && J.fechaISO(local.ts) === hoy.fecha) pasos = Math.max(local.hoy, pasos || 0);
+    const sinDatos = pasos == null;
+    let kcal = hoy.kcal, dist = hoy.distancia_m;
+    if (!sinDatos && hoy.pasos > 0 && pasos > hoy.pasos && hoy.kcal_origen !== 'hc') { // conteo local más nuevo: se escala
+      const f = pasos / hoy.pasos;
+      dist = dist ? dist * f : dist;
+      kcal = kcal != null ? Math.round(kcal * f) : kcal;
+    }
+    return `<a href="#actividad" class="card" style="text-decoration:none;color:inherit">
+      <h2>Actividad de hoy</h2>
+      <div class="fila">${J.actividad ? J.actividad.anillo(pasos, a.meta, 104) : ''}
+        <div class="grow"><p class="sub" style="margin:0">${sinDatos ? (J.esNativo ? 'Activa el conteo de pasos.' : 'Sin datos del celular hoy.') : (kcal != null ? kcal + ' kcal ' + (hoy.kcal_origen === 'hc' ? 'activas' : 'estimadas') : 'Pon tu peso para estimar calorías')}</p>
+        ${!sinDatos && dist ? `<p class="sub" style="margin:0">${(dist / 1000).toLocaleString('es-PE', { maximumFractionDigits: 1 })} km</p>` : ''}</div></div>
+    </a>`;
   }
 
   function htmlAprenderInicio(ap) {
@@ -135,10 +156,12 @@
     tabs: true,
     html() { return htmlInicio(J.LS.get('cache_resumen', null)); },
     async cargar(pintar) {
+      const sync = J.actividad ? J.actividad.sincronizar(false) : null; // pasos del celular en paralelo
       const r = await J.api('inicio.resumen');
       J.LS.set('cache_resumen', r);
       J.LS.set('cache_resumen_ts', Date.now());
       pintar(htmlInicio(r));
+      if (sync && await sync) pintar(htmlInicio(r)); // repinta con el conteo local recién calculado
     },
     acciones: {
       refrescar(el, ev, ctx) { ev.preventDefault(); ctx.recargar(); }
@@ -320,10 +343,7 @@
           <p class="kicker">VOZ</p><p class="sub">La conversación por voz y los comandos llegan en la Fase 6. La prueba de voz de la Fase 0 sigue en Ajustes › Diagnóstico.</p></section>`;
     }
   };
-  J.vistas.actividad = {
-    tabs: true,
-    html() { return `${cabSimple('Actividad')}${pronto(4, 'Pasos y calorías', 'Pasos de todo el día con el sensor del celular, calorías estimadas con tu peso y caminatas con GPS que no se cortan al apagar la pantalla.')}`; }
-  };
+  // Actividad, Conectar salud y Caminata viven en actividad.js (Fase 4).
   // ------------------------------------------------------------------
   // SOS provisional (el automático llega en la Fase 5)
   // ------------------------------------------------------------------

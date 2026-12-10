@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -95,6 +96,8 @@ public class StepCounterPlugin extends Plugin {
                 if (done[0]) return;
                 done[0] = true;
                 sm.unregisterListener(this);
+                // Cada lectura de la app también queda como muestra para el cálculo diario.
+                StepSampler.guardar(getContext().getApplicationContext(), (long) event.values[0], "app");
                 JSObject ret = new JSObject();
                 ret.put("steps", (long) event.values[0]);
                 // Momento del arranque del celular, para detectar reinicios.
@@ -115,5 +118,50 @@ public class StepCounterPlugin extends Plugin {
             sm.unregisterListener(listener);
             call.reject("El sensor no respondió a tiempo", "TIMEOUT");
         }, TIMEOUT_MS);
+    }
+
+    /** Activa las lecturas automáticas cada ~30 min (sobreviven a reinicios). */
+    @PluginMethod
+    public void startSampling(PluginCall call) {
+        if (needsRuntimePermission() && getPermissionState("activity") != PermissionState.GRANTED) {
+            call.reject("Falta el permiso de actividad física", "NO_PERMISSION");
+            return;
+        }
+        if (getSensor() == null) {
+            call.reject("Este celular no tiene sensor de pasos", "NO_SENSOR");
+            return;
+        }
+        final android.content.Context ctx = getContext().getApplicationContext();
+        StepSampler.programar(ctx);
+        StepSampler.leer(ctx, new StepSampler.Listo() {
+            @Override public void fin(long total, boolean ok) {
+                if (ok) StepSampler.guardar(ctx, total, "inicio");
+                JSObject ret = new JSObject();
+                ret.put("activo", true);
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopSampling(PluginCall call) {
+        StepSampler.detener(getContext().getApplicationContext());
+        JSObject ret = new JSObject();
+        ret.put("activo", false);
+        call.resolve(ret);
+    }
+
+    /** Devuelve el historial de muestras guardadas: [{ts, total, boot, origen}]. */
+    @PluginMethod
+    public void getSamples(PluginCall call) {
+        final android.content.Context ctx = getContext().getApplicationContext();
+        JSObject ret = new JSObject();
+        try {
+            ret.put("muestras", new JSArray(StepSampler.muestras(ctx)));
+        } catch (Exception e) {
+            ret.put("muestras", new JSArray());
+        }
+        ret.put("activo", StepSampler.activo(ctx));
+        call.resolve(ret);
     }
 }
