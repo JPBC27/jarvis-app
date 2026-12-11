@@ -181,3 +181,22 @@ button.card.nota:active{border-color:#1e3a55}
 .switch input:checked+span{background:var(--cian)}
 .switch input:checked+span::after{transform:translateX(20px)}
 .switch input:focus-visible+span{outline:2px solid var(--cian);outline-offset:2px}
+/* Jarvis por voz (Fase 7) */
+.j-centro{display:flex;flex-direction:column;align-items:center;gap:6px}
+.j-orb{width:150px;height:150px}
+.j-orb .giro{transform-origin:100px 100px;animation:jgiro 14s linear infinite}
+.j-orb .giro2{transform-origin:100px 100px;animation:jgiro 22s linear infinite reverse}
+.j-orb .pulso{transform-origin:100px 100px;transition:transform .3s}
+.j-orb.escucha .pulso{animation:jpulso 1s ease-in-out infinite}
+.j-orb.habla .pulso{animation:jpulso .45s ease-in-out infinite}
+.j-orb.escucha .giro,.j-orb.habla .giro{animation-duration:4s}
+@keyframes jgiro{to{transform:rotate(360deg)}}
+@keyframes jpulso{50%{transform:scale(1.35)}}
+@media (prefers-reduced-motion:reduce){.j-orb .giro,.j-orb .giro2,.j-orb .pulso{animation:none!important}}
+.j-chat{display:flex;flex-direction:column;gap:8px;max-height:38vh;overflow-y:auto;padding:2px}
+.burbuja{margin:0;max-width:85%;padding:10px 12px;border-radius:14px;font-size:14px;line-height:1.45}
+.burbuja.yo{align-self:flex-end;background:#10263a;color:#e6edf5;border-bottom-right-radius:4px}
+.burbuja.jv{align-self:flex-start;background:var(--panel);border:1px solid var(--line);border-bottom-left-radius:4px}
+.j-sug{gap:6px}
+.j-mic{flex:0 0 56px;height:56px;border-radius:50%;border:0;background:var(--cian);color:#04121c;display:flex;align-items:center;justify-content:center;cursor:pointer}
+form[data-form="comando"]{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));z-index:4;background:var(--bg);padding:8px 0;margin:0 -2px}

@@ -350,6 +350,10 @@
     cargar(pintar) {
       clearInterval(reloj);
       reloj = setInterval(() => { if (camActual() && !ocupado) pintar(htmlCaminata()); }, 2000);
+      if (/[?&]auto=1/.test(location.hash)) {
+        history.replaceState(null, '', '#caminata');
+        if (!camActual() && J.actividad.nativo) J.vistas.caminata.acciones.empezar({ disabled: false }, null, { repintar() { pintar(htmlCaminata()); } });
+      }
       return Promise.resolve();
     },
     salir() { clearInterval(reloj); },

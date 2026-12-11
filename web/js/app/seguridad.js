@@ -280,6 +280,11 @@
       } catch (x) { /* sin red: se usan los guardados */ }
       if (!J.LS.get('sos_pendiente', null)) { try { await sincronizarSOS(); } catch (x) { /* sin red */ } }
       pintar(htmlSOS());
+      // "Jarvis, emergencia": arranca la cuenta de 5 s (se puede cancelar)
+      if (/[?&]auto=1/.test(location.hash) && !J.seguridad.sosActivo() && sv.fase === 'listo') {
+        history.replaceState(null, '', '#sos');
+        J.vistas.sos.mantener.sos({ repintar() { J.$('#vista').innerHTML = htmlSOS(); } });
+      }
     },
     salir() { clearInterval(reintento); clearInterval(sv.timer); sv.fase = 'listo'; },
     acciones: {
@@ -383,6 +388,7 @@
         try {
           await tokenUbicacion();
           J.LS.set('prot_on', true);
+          J.LS.set('prot_aceptada', true);
           await aplicar(true);
           J.api('ajustes.guardar', { config: { proteccion_activa: 'SI' } }).catch(() => {});
           J.toast('Protección activa');
@@ -526,7 +532,17 @@
     respaldo(false);
   }
 
+  /** Prender o apagar la protección sin pasar por la pantalla (lo usa la voz). */
+  async function proteccion(on) {
+    if (on) { await tokenUbicacion(); J.LS.set('prot_on', true); }
+    else J.LS.set('prot_on', false);
+    await aplicar(true);
+    if (!on) respaldo(true);
+    J.api('ajustes.guardar', { config: { proteccion_activa: on ? 'SI' : 'NO' } }).catch(() => {});
+  }
+
   J.seguridad = {
+    proteccion: proteccion,
     nativo: !!Geo,
     aplicar: aplicar,
     respaldo: respaldo,

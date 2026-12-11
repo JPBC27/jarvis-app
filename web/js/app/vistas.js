@@ -336,14 +336,7 @@
   // ------------------------------------------------------------------
   // Pantallas de fases siguientes
   // ------------------------------------------------------------------
-  J.vistas.voz = {
-    tabs: true,
-    html() {
-      return `${cabSimple('Jarvis')}
-        <section class="card" style="align-items:center;text-align:center;padding:28px 16px">${ORB.replace('width="60" height="60"', 'width="140" height="140"')}
-          <p class="kicker">VOZ</p><p class="sub">La conversación por voz y los comandos llegan en la Fase 6. La prueba de voz de la Fase 0 sigue en Ajustes › Diagnóstico.</p></section>`;
-    }
-  };
+  // Jarvis (voz) vive en voz.js (Fase 7).
   // Actividad, Conectar salud y Caminata viven en actividad.js (Fase 4).
   // ------------------------------------------------------------------
   // SOS provisional (el automático llega en la Fase 5)
@@ -415,6 +408,8 @@
 
       <button type="button" class="btn" data-act="guardarAjustes">Guardar cambios</button>
 
+      <h2 class="seccion">VOZ DE JARVIS</h2>
+      <div class="lista"><a class="item" href="#vozcfg" style="color:inherit;text-decoration:none"><span class="grow"><span>Elegir la voz</span><small>Voz, tono y velocidad (se guarda en este dispositivo)</small></span><span style="color:#4cc2ff">Abrir</span></a></div>
       <h2 class="seccion">AGENDA</h2>
       <div class="lista">
         <div class="item"><span class="grow"><span>Google · personal</span><small>${e(a.calendarios.personal.nombre)} · lectura y escritura</small></span><span class="punto" style="background:#f5b54a"></span></div>

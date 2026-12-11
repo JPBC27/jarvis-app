@@ -159,7 +159,7 @@ function revisarCalendarioCorporativo() {
 
 function doGet(e) {
   if (e && e.parameter && e.parameter.sos) return _paginaSeguimiento(String(e.parameter.sos));
-  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.6.0', hora: _ahora() } });
+  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.7.0', hora: _ahora() } });
 }
 
 function doPost(e) {
@@ -228,6 +228,8 @@ const ACCIONES = {
   'sos.activar': _sosActivar,
   'sos.cerrar': _sosCerrar,
   'entreno.registrar': _entrenoRegistrar,
+  'recordatorios.crear': _recordatorioCrear,
+  'recordatorios.listar': _recordatoriosListar,
   'entreno.semana': _entrenoSemana,
   'sos.estado': function () { const r = _sosActivo(); return { activo: r ? _sosDTO(r) : null }; },
   // Fase 0 (diagnóstico)
@@ -949,6 +951,30 @@ function _ubicacionDia(d) {
   });
   puntos.sort(function (a, b) { return a.ts - b.ts; });
   return { fecha: fecha, puntos: puntos.slice(-5000), total: puntos.length };
+}
+
+// =====================================================================
+// Fase 7 · Recordatorios por voz (la notificación la programa el celular)
+// =====================================================================
+
+function _recordatorioCrear(d) {
+  const texto = String(d.texto || '').trim().slice(0, 300);
+  if (!texto) throw new Error('¿Qué te recuerdo?');
+  const cuando = Number(d.cuando);
+  if (!(cuando > Date.now() - 60000) || cuando > Date.now() + 400 * 86400000) throw new Error('Hora del recordatorio inválida');
+  const id = /^rec_[\w-]{4,40}$/.test(String(d.id || '')) ? d.id : _id('rec');
+  if (_filas('Recordatorios').some(function (r) { return r.id === id; })) return { id: id, ya: true };
+  _append('Recordatorios', [[id, texto, new Date(cuando), d.origen === 'texto' ? 'texto' : 'voz', 'pendiente']]);
+  return { id: id };
+}
+
+function _recordatoriosListar() {
+  const ahora = Date.now();
+  return {
+    recordatorios: _filas('Recordatorios').filter(function (r) { return _norm(r.estado) === 'pendiente' && new Date(r.cuando_ts).getTime() > ahora - 3600000; })
+      .map(function (r) { return { id: r.id, texto: String(r.texto), cuando: new Date(r.cuando_ts).getTime() }; })
+      .sort(function (a, b) { return a.cuando - b.cuando; }).slice(0, 50)
+  };
 }
 
 // =====================================================================

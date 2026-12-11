@@ -127,6 +127,7 @@
   // ------------------------------------------------------------------
   function decir(texto) {
     if (!J.LS.get('ent_voz', true) || !texto) return;
+    if (J.voz) { J.voz.decir(texto, true); return; }
     try {
       if (TTS) { TTS.speak({ text: texto, lang: 'es-ES', rate: 1.0 }).catch(() => {}); return; }
       if (window.speechSynthesis) {
