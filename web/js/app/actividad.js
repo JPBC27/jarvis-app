@@ -8,8 +8,7 @@
   const plugin = (n) => (J.esNativo ? window.Capacitor.registerPlugin(n) : null);
   const Steps = plugin('StepCounter');
   const Health = plugin('Health');
-  const Geo = plugin('BackgroundGeolocation');
-
+  
   // ------------------------------------------------------------------
   // Cálculos puros (probados aparte)
   // ------------------------------------------------------------------
@@ -282,7 +281,6 @@
   // Caminata con GPS
   // ------------------------------------------------------------------
   const CLAVE = 'cam_actual';
-  let escuchando = false;
   let reloj = null;
   let ocupado = false; // mientras se guarda, no se repinta (evita doble envío)
 
@@ -293,27 +291,26 @@
     try { return (await Steps.read()).steps; } catch (err) { return null; }
   }
 
+  // El GPS lo maneja J.seguridad (un solo dueño del plugin: protección, caminata y SOS conviven).
+  function grabando() { return !!J.LS.get('cam_grabando', false); }
+
+  function alPuntoCaminata(p) {
+    const c = camActual();
+    if (!c || !grabando()) return;
+    c.puntos.push({ ts: p.ts, lat: p.lat, lon: p.lon, acc: p.acc });
+    J.LS.set(CLAVE, c);
+  }
+
   async function escuchar() {
-    if (escuchando) return;
-    await Geo.start({
-      backgroundTitle: 'Jarvis · caminata en curso',
-      backgroundMessage: 'Registrando tu recorrido',
-      requestPermissions: true, stale: false, distanceFilter: 5
-    }, (loc, err) => {
-      if (err) { if (err.code === 'NOT_AUTHORIZED') J.toast('Jarvis necesita permiso de ubicación.', true); return; }
-      if (!loc) return;
-      const c = camActual();
-      if (!c) return;
-      c.puntos.push({ ts: loc.time || Date.now(), lat: loc.latitude, lon: loc.longitude, acc: Math.round(loc.accuracy || 99) });
-      J.LS.set(CLAVE, c);
-    });
-    escuchando = true;
+    J.seguridad.escuchar('caminata', alPuntoCaminata);
+    J.LS.set('cam_grabando', true);
+    await J.seguridad.aplicar(true);
   }
 
   async function detenerGeo() {
-    if (!escuchando) { try { await Geo.stop(); } catch (err) { /* nada */ } return; }
-    try { await Geo.stop(); } catch (err) { /* nada */ }
-    escuchando = false;
+    J.LS.set('cam_grabando', false);
+    J.seguridad.dejar('caminata');
+    await J.seguridad.aplicar(true);
   }
 
   function htmlCaminata() {
@@ -332,7 +329,7 @@
     const ult = c.puntos[c.puntos.length - 1];
     return `${U.cabSimple('Caminata', '#actividad')}
       <section class="card" style="align-items:center;gap:4px;border-color:#1a3550;background:#0a1220">
-        <p class="kicker">${escuchando ? '● REGISTRANDO' : 'EN PAUSA (la app se cerró)'}</p>
+        <p class="kicker">${grabando() ? '● REGISTRANDO' : 'EN PAUSA (la app se cerró)'}</p>
         <p style="margin:0;font-family:var(--mono);font-size:44px" id="cam-reloj">${hh}:${mm}:${ss}</p>
       </section>
       <div class="cifras">
@@ -341,7 +338,7 @@
         <div class="cifra"><b>${ult ? ult.acc + ' m' : '—'}</b><span>precisión</span></div>
       </div>
       <p class="vacio" style="text-align:center">${c.puntos.length} puntos · ${r.validos} válidos</p>
-      ${escuchando ? '' : '<button type="button" class="btn sec" data-act="continuar">Continuar registrando</button>'}
+      ${grabando() ? '' : '<button type="button" class="btn sec" data-act="continuar">Continuar registrando</button>'}
       <button type="button" class="btn" data-act="terminar" style="min-height:56px;font-size:16px">Terminar y guardar</button>
       <button type="button" class="btn peligro" data-act="descartar">Descartar</button>`;
   }

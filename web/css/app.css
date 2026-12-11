@@ -121,3 +121,20 @@ button.card.nota:active{border-color:#1e3a55}
 .barras div{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%}
 .barras span{display:block;width:100%;max-width:26px;border-radius:4px 4px 2px 2px}
 .barras small{font-size:11px;color:var(--tx3);text-transform:lowercase}
+/* Seguridad (Fase 5) */
+.mantener{position:relative;overflow:hidden;width:100%;min-height:56px;border-radius:14px;border:0;font-family:var(--disp);font-size:16px;color:#fff;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.mantener b,.mantener small{position:relative;z-index:1}
+.mantener small{font-family:Inter,sans-serif;font-size:13px;opacity:.85}
+.mantener .relleno{position:absolute;inset:0;width:0;background:rgba(255,255,255,.28)}
+.mantener.cargando-mantener .relleno{width:100%;transition:width 2s linear}
+.mantener.rojo{background:var(--rojo)}
+.mantener.verde{background:#2a7a5a}
+.mantener.grande{min-height:180px;border-radius:24px;font-size:44px;letter-spacing:.12em;box-shadow:0 0 0 6px #2a1014}
+.sos-on{background:#5a1418;border-color:#d93a3a}
+.sos-on .sub{color:#ffe3e3}
+.sos-prot{border-color:#1a3550;background:#0a1220}
+.sos-cuenta{min-height:80vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;background:#2a0b0e;border-radius:20px;padding:24px}
+.sos-num{margin:0;font-family:var(--mono);font-size:120px;line-height:1;color:#fff}
+.sos-cancelar{min-height:64px;width:100%;font-size:18px;background:#fff;color:#2a0b0e}
+.mapa{height:58vh;border-radius:14px;overflow:hidden;border:1px solid #16202e;background:#0b111b}
+.mantener.grande small{letter-spacing:0;font-size:14px}

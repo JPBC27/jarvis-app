@@ -45,7 +45,7 @@ const CONFIG_DEF = {
   voz_id: '',
   calendarios_google: '',          // ids extra separados por coma (el principal siempre entra)
   cal_trabajo: CAL_TRABAJO,
-  proteccion_activa: 'NO',         // se activa en la Fase 5
+  proteccion_activa: 'NO',         // lo cambia el celular al prender/apagar la protección
   retencion_dias: '30',
   zona_horaria: ZONA,
   aviso_min: '10',                 // minutos antes de cada reunión (0 = sin aviso)
@@ -89,7 +89,15 @@ function setupSheets() {
     props.deleteProperty('TOKEN_HASH');
     Logger.log('Token de la Fase 0 migrado a la hoja Dispositivos.');
   }
+  _instalarDisparadores();
   Logger.log('Hojas listas.');
+}
+
+/** Disparadores de la Fase 5 (idempotente): limpieza diaria y vigilancia de SOS. */
+function _instalarDisparadores() {
+  const hay = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
+  if (hay.indexOf('limpiarUbicaciones') < 0) ScriptApp.newTrigger('limpiarUbicaciones').timeBased().everyDays(1).atHour(3).create();
+  if (hay.indexOf('vencerSOS') < 0) ScriptApp.newTrigger('vencerSOS').timeBased().everyHours(1).create();
 }
 
 /** Crea un token para un dispositivo y lo envía a tu Gmail. */
@@ -118,6 +126,7 @@ function revocarDispositivo(id) {
       sh.getRange(i + 1, 7).setValue('NO');
       CacheService.getScriptCache().remove('dev_' + datos[i][3]);
       Logger.log('Revocado: ' + datos[i][1]);
+      _revocarUbicacion(id); // su token de ubicación cae con él
       return;
     }
   }
@@ -145,11 +154,14 @@ function revisarCalendarioCorporativo() {
 // Web
 // =====================================================================
 
-function doGet() {
-  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.4.0', hora: _ahora() } });
+function doGet(e) {
+  if (e && e.parameter && e.parameter.sos) return _paginaSeguimiento(String(e.parameter.sos));
+  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.5.0', hora: _ahora() } });
 }
 
 function doPost(e) {
+  // Puntos enviados directo por Android (protección): token de ubicación en la URL, cuerpo = Location.
+  if (e && e.parameter && e.parameter.k) return _ubicacionNativa(e);
   const t0 = Date.now();
   let req = {};
   let dev = null;
@@ -160,6 +172,7 @@ function doPost(e) {
   }
   try {
     dev = _requireDispositivo(req.token);
+    if (dev.plataforma === 'ubicacion') throw new Error('Este token solo sirve para enviar ubicación');
     const d = req.datos || {};
     const fn = ACCIONES[req.accion];
     if (!fn) throw new Error('Acción desconocida: ' + req.accion);
@@ -206,9 +219,14 @@ const ACCIONES = {
   'actividad.sync': _actividadSync,
   'actividad.semana': _actividadSemana,
   'caminata.guardar': _caminataGuardar,
+  'seguridad.token': _seguridadToken,
+  'ubicacion.lote': _ubicacionLote,
+  'ubicacion.dia': _ubicacionDia,
+  'sos.activar': _sosActivar,
+  'sos.cerrar': _sosCerrar,
+  'sos.estado': function () { const r = _sosActivo(); return { activo: r ? _sosDTO(r) : null }; },
   // Fase 0 (diagnóstico)
   'log': function (d) { _log0(d.prueba, d.resultado, d.detalle); return { guardado: true }; },
-  'ubicacion.lote': _ubicacionLote,
   'sos.prueba': _sosPrueba
 };
 
@@ -422,7 +440,7 @@ function _ajustesLeer(d, dev) {
 }
 
 function _ajustesGuardar(d) {
-  const permitidas = ['nombre', 'peso_kg', 'zancada_cm', 'meta_pasos', 'voz_id', 'calendarios_google', 'aviso_min', 'resumen_hora', 'repaso_hora'];
+  const permitidas = ['nombre', 'peso_kg', 'zancada_cm', 'meta_pasos', 'voz_id', 'calendarios_google', 'aviso_min', 'resumen_hora', 'repaso_hora', 'proteccion_activa'];
   const cambios = {};
   const c = d.config || {};
   permitidas.forEach(function (k) { if (k in c) cambios[k] = String(c[k] == null ? '' : c[k]).trim().slice(0, 300); });
@@ -441,6 +459,7 @@ function _ajustesGuardar(d) {
     if (!(m >= 1000 && m <= 50000)) throw new Error('Meta fuera de rango (1 000–50 000)');
   }
 
+  if ('proteccion_activa' in cambios) cambios.proteccion_activa = _norm(cambios.proteccion_activa) === 'si' ? 'SI' : 'NO';
   if ('aviso_min' in cambios && ['0', '5', '10', '15', '30'].indexOf(cambios.aviso_min) < 0) throw new Error('Aviso inválido');
   if ('resumen_hora' in cambios && cambios.resumen_hora !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cambios.resumen_hora)) throw new Error('Hora del resumen inválida');
   if ('repaso_hora' in cambios && cambios.repaso_hora !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cambios.repaso_hora)) throw new Error('Hora del repaso inválida');
@@ -832,19 +851,266 @@ function _caminataGuardar(d, dev) {
 // Fase 0 — diagnóstico (se mantiene para la prueba T4)
 // =====================================================================
 
+/** Lote de puntos (diagnóstico y respaldo del registro del celular). Descarta los que ya están (mismo ts y dispositivo). */
 function _ubicacionLote(d, dev) {
-  const puntos = Array.isArray(d.puntos) ? d.puntos.slice(0, 500) : [];
-  const filas = puntos
-    .filter(function (p) { return isFinite(p.lat) && isFinite(p.lon); })
+  const puntos = Array.isArray(d.puntos) ? d.puntos.slice(0, 1000) : [];
+  let filas = puntos
+    .filter(function (p) { return isFinite(p.lat) && isFinite(p.lon) && p.lat !== '' && p.lon !== ''; })
     .map(function (p) {
-      return [new Date(Number(p.ts) || Date.now()), Number(p.lat), Number(p.lon), p.precision_m, p.velocidad_mps, p.bateria_pct, p.origen || 'fondo', '', dev.id];
+      const origen = ['fondo', 'sos', 'caminata'].indexOf(p.origen) >= 0 ? p.origen : 'fondo';
+      const sos = /^sos_[\w-]+$/.test(String(p.sos_id || '')) ? p.sos_id : '';
+      return [new Date(Number(p.ts) || Date.now()), Number(p.lat), Number(p.lon), _num(p.precision_m), _num(p.velocidad_mps), _num(p.bateria_pct), origen, sos, dev.id];
     });
+  const recibidos = filas.length;
+  if (d.deduplicar && filas.length) {
+    const ya = {};
+    _ubicacionesTs().forEach(function (t) { ya[t] = true; });
+    filas = filas.filter(function (f) { const t = f[0].getTime(); if (ya[t]) return false; ya[t] = true; return true; });
+  }
   if (filas.length) _append('Ubicaciones', filas);
 
   const pasos = Array.isArray(d.pasos) ? d.pasos.slice(0, 50) : [];
   const fp = pasos.map(function (s) { return [new Date(Number(s.ts) || Date.now()), s.total, s.boot ? new Date(Number(s.boot)) : '']; });
   if (fp.length) _append('Pasos_Muestras', fp);
-  return { puntos: filas.length, pasos: fp.length };
+  return { recibidos: recibidos, puntos: filas.length, pasos: fp.length };
+}
+
+function _num(v) { return v === '' || v == null || !isFinite(Number(v)) ? '' : Number(v); }
+
+/** ts (ms) de todos los puntos guardados: para no duplicar al subir el respaldo. */
+function _ubicacionesTs() {
+  const sh = _hoja('Ubicaciones');
+  if (sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return r[0] instanceof Date ? r[0].getTime() : Number(new Date(r[0])); });
+}
+
+// =====================================================================
+// Fase 5 · Protección: token de ubicación y POST nativo
+// =====================================================================
+
+/** Crea (o renueva) el token restringido que Android pone en la URL de los POST nativos. */
+function _seguridadToken(d, dev) {
+  if (dev.plataforma !== 'android') throw new Error('El token de ubicación se pide desde el celular');
+  _revocarUbicacion(dev.id);
+  const token = _nuevoToken();
+  _append('Dispositivos', [[_id('ubi'), 'Ubicación · ' + dev.id, 'ubicacion', _hash(token), new Date(), '', 'SI']]);
+  return { token: token };
+}
+
+function _revocarUbicacion(devId) {
+  const sh = _hoja('Dispositivos');
+  const datos = sh.getDataRange().getValues();
+  const cache = CacheService.getScriptCache();
+  for (let i = 1; i < datos.length; i++) {
+    if (datos[i][1] === 'Ubicación · ' + devId && _norm(datos[i][6]) !== 'no') {
+      sh.getRange(i + 1, 7).setValue('NO');
+      cache.remove('dev_' + datos[i][3]);
+    }
+  }
+}
+
+/** Un punto enviado por el servicio nativo. Query: k=token de ubicación, o=origen, s=id del SOS. */
+function _ubicacionNativa(e) {
+  try {
+    const dev = _requireDispositivo(e.parameter.k);
+    if (dev.plataforma !== 'ubicacion') throw new Error('Token no válido para ubicación');
+    const p = JSON.parse((e.postData && e.postData.contents) || '{}');
+    const lat = Number(p.latitude), lon = Number(p.longitude);
+    if (!isFinite(lat) || !isFinite(lon) || p.latitude == null || p.longitude == null) throw new Error('Punto sin coordenadas');
+    const origen = ['fondo', 'sos', 'caminata'].indexOf(e.parameter.o) >= 0 ? e.parameter.o : 'fondo';
+    const sos = /^sos_[\w-]+$/.test(String(e.parameter.s || '')) ? e.parameter.s : '';
+    _append('Ubicaciones', [[new Date(Number(p.time) || Date.now()), lat, lon,
+      p.accuracy == null ? '' : Math.round(p.accuracy), _num(p.speed), _num(e.parameter.b), origen, sos, dev.id]]);
+    return _json({ ok: true });
+  } catch (err) {
+    _logApi('ubicacion.nativa', null, false, 0, String((err && err.message) || err));
+    return _json({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+
+/** Puntos de un día (hora de Lima) para el mapa del escritorio. */
+function _ubicacionDia(d) {
+  const fecha = String(d.fecha || _hoyTxt());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new Error('Fecha inválida');
+  const ini = new Date(fecha + 'T00:00:00-05:00').getTime(), fin = ini + 86400000;
+  const puntos = [];
+  _filas('Ubicaciones').forEach(function (r) {
+    const t = r.ts instanceof Date ? r.ts.getTime() : new Date(r.ts).getTime();
+    if (t >= ini && t < fin && r.lat !== '' && r.lon !== '') {
+      puntos.push({ ts: t, lat: Number(r.lat), lon: Number(r.lon), acc: r.precision_m === '' ? null : Number(r.precision_m), origen: String(r.origen || ''), sos: String(r.sos_id || '') });
+    }
+  });
+  puntos.sort(function (a, b) { return a.ts - b.ts; });
+  return { fecha: fecha, puntos: puntos.slice(-5000), total: puntos.length };
+}
+
+// =====================================================================
+// Fase 5 · SOS
+// =====================================================================
+
+function _sosActivo() {
+  return _filas('SOS').filter(function (r) { return _norm(r.estado) === 'activo'; })
+    .sort(function (a, b) { return new Date(b.inicio_ts) - new Date(a.inicio_ts); })[0] || null;
+}
+
+function _enlaceSeguimiento(t) { return ScriptApp.getService().getUrl() + '?sos=' + encodeURIComponent(t); }
+
+function _sosDTO(r) {
+  return { id: r.id, inicio: new Date(r.inicio_ts).getTime(), estado: String(r.estado), enlace: _enlaceSeguimiento(r.token_publico),
+    lat: r.lat === '' ? null : Number(r.lat), lon: r.lon === '' ? null : Number(r.lon), correos: String(r.correos || '') };
+}
+
+function _destinatariosSOS() {
+  return _filas('Contactos_SOS').filter(function (r) { return _norm(r.activo) !== 'no' && /@/.test(String(r.correo)); })
+    .map(function (r) { return String(r.correo).trim(); });
+}
+
+/** Activa un SOS. Idempotente: si ya hay uno activo (o el mismo cliente_id), devuelve ese. */
+function _sosActivar(d, dev) {
+  const cliente = String(d.cliente_id || '').slice(0, 40);
+  const todos = _filas('SOS');
+  const mismo = cliente && todos.filter(function (r) { return String(r.nota || '').split(' ')[0] === cliente; })[0];
+  if (mismo) return Object.assign(_sosDTO(mismo), { nuevo: false });
+  const activo = _sosActivo();
+  if (activo) return Object.assign(_sosDTO(activo), { nuevo: false });
+
+  const hay = d.lat !== '' && d.lat != null && isFinite(d.lat) && d.lon !== '' && d.lon != null && isFinite(d.lon);
+  const inicio = new Date(Number(d.ts) > 0 && Number(d.ts) <= Date.now() + 60000 ? Number(d.ts) : Date.now());
+  const id = _id('sos');
+  const tokenPublico = _nuevoToken();
+  const para = _destinatariosSOS();
+  const fila = [id, inicio, '', 'activo', hay ? Number(d.lat) : '', hay ? Number(d.lon) : '', _num(d.precision_m), _num(d.bateria_pct), tokenPublico, '', para.join(', '), cliente];
+  _append('SOS', [fila]);
+  if (hay) _append('Ubicaciones', [[inicio, Number(d.lat), Number(d.lon), _num(d.precision_m), '', _num(d.bateria_pct), 'sos', id, dev.id]]);
+
+  const r = { id: id, inicio_ts: inicio, estado: 'activo', lat: fila[4], lon: fila[5], precision_m: fila[6], bateria_pct: fila[7], token_publico: tokenPublico, correos: fila[10] };
+  let errorCorreo = '';
+  try { _sosCorreo('activar', r, para); } catch (err) { errorCorreo = String(err.message || err); }
+  return Object.assign(_sosDTO(r), { nuevo: true, destinatarios: para.length, errorCorreo: errorCorreo });
+}
+
+function _sosCerrar(d) {
+  const tipo = d.tipo === 'falsa_alarma' ? 'falsa_alarma' : 'cerrado';
+  const r = _filas('SOS').filter(function (x) { return x.id === d.id; })[0];
+  if (!r) throw new Error('No existe ese SOS');
+  if (_norm(r.estado) !== 'activo') return { cerrado: true, ya: true };
+  const ahora = new Date();
+  _actualizar('SOS', d.id, { estado: tipo, fin_ts: ahora, expira_ts: new Date(ahora.getTime() + 24 * 3600000) });
+  let errorCorreo = '';
+  try { _sosCorreo(tipo, r, _destinatariosSOS()); } catch (err) { errorCorreo = String(err.message || err); }
+  return { cerrado: true, errorCorreo: errorCorreo };
+}
+
+function _sosCorreo(tipo, r, para) {
+  const yo = Session.getEffectiveUser().getEmail();
+  const nombre = String(_configLeer().nombre || 'Jean Paul');
+  const hora = _fmt(new Date(), "dd/MM/yyyy HH:mm 'h'");
+  let asunto, cuerpo;
+  if (tipo === 'activar') {
+    const mapa = r.lat !== '' && r.lat != null ? 'https://www.google.com/maps?q=' + r.lat + ',' + r.lon : '(no se pudo obtener; mira el seguimiento en vivo)';
+    asunto = 'URGENTE · ' + nombre + ' activó una alerta de emergencia';
+    cuerpo = nombre + ' activó una alerta de emergencia desde Jarvis.\n\n' +
+      'Hora: ' + _fmt(new Date(r.inicio_ts), "dd/MM/yyyy HH:mm 'h'") + '\n' +
+      'Ubicación: ' + mapa + (r.precision_m !== '' && r.precision_m != null ? ' (±' + r.precision_m + ' m)' : '') + '\n' +
+      'Seguimiento en vivo: ' + _enlaceSeguimiento(r.token_publico) + '\n' +
+      (r.bateria_pct !== '' && r.bateria_pct != null ? 'Batería: ' + r.bateria_pct + ' %\n' : '') +
+      '\nLlámalo ahora. Si no responde y crees que está en peligro, llama al 105 (Policía Nacional del Perú).\n' +
+      'Te llegará otro correo cuando cierre la alerta.';
+  } else {
+    asunto = (tipo === 'falsa_alarma' ? 'Falsa alarma · ' : 'Está bien · ') + nombre + ' cerró la alerta de emergencia';
+    cuerpo = nombre + (tipo === 'falsa_alarma' ? ' indicó que la alerta fue una falsa alarma.' : ' indicó que está bien y cerró la alerta.') +
+      '\n\nHora de cierre: ' + hora + '\nEl enlace de seguimiento deja de funcionar en 24 horas.';
+  }
+  const correo = { to: (para.length ? para : [yo]).join(','), subject: asunto, body: cuerpo };
+  if (para.length) correo.cc = yo;
+  MailApp.sendEmail(correo);
+}
+
+/** Datos de la página pública de seguimiento (la llama la página con google.script.run). */
+function seguimientoDatos(token) {
+  const r = _filas('SOS').filter(function (x) { return String(x.token_publico) === String(token || ''); })[0];
+  if (!r || !token) return { error: 'Enlace no válido' };
+  if (r.expira_ts && Date.now() > new Date(r.expira_ts).getTime()) return { vencido: true };
+  const puntos = _filas('Ubicaciones').filter(function (u) { return u.sos_id === r.id && u.lat !== ''; })
+    .map(function (u) { return { ts: new Date(u.ts).getTime(), lat: Number(u.lat), lon: Number(u.lon), acc: u.precision_m === '' ? null : Number(u.precision_m), bat: u.bateria_pct === '' ? null : Number(u.bateria_pct) }; })
+    .sort(function (a, b) { return a.ts - b.ts; }).slice(-2000);
+  const bat = puntos.filter(function (p) { return p.bat != null; }).slice(-1)[0];
+  return { nombre: String(_configLeer().nombre || 'Jean Paul'), estado: String(r.estado), inicio: new Date(r.inicio_ts).getTime(),
+    fin: r.fin_ts ? new Date(r.fin_ts).getTime() : null, bateria: bat ? bat.bat : (r.bateria_pct === '' ? null : Number(r.bateria_pct)), puntos: puntos, ahora: Date.now() };
+}
+
+function _paginaSeguimiento(token) {
+  const html = HTML_SEGUIMIENTO.replace('%%TOKEN%%', JSON.stringify(String(token)).replace(/</g, '\\u003c'));
+  return HtmlService.createHtmlOutput(html).setTitle('Jarvis · seguimiento SOS')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+const HTML_SEGUIMIENTO = '<!doctype html><html><head><meta charset="utf-8">' +
+  '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">' +
+  '<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>' +
+  '<style>body{margin:0;font-family:system-ui,sans-serif;background:#070b12;color:#e6edf5}header{padding:12px 16px}' +
+  'h1{font-size:18px;margin:0 0 4px}.est{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600}' +
+  '.act{background:#d93a3a;color:#fff}.cer{background:#2a7a5a;color:#fff}p{margin:4px 0;font-size:14px;color:#b9c6d6}' +
+  '#mapa{height:62vh}.acc{display:flex;gap:8px;padding:12px 16px}.acc a{flex:1;text-align:center;padding:12px;border-radius:10px;' +
+  'background:#4cc2ff;color:#04121c;font-weight:600;text-decoration:none}.acc a.r{background:#d93a3a;color:#fff}</style></head><body>' +
+  '<header><h1 id="t">Cargando…</h1><p id="d"></p></header><div id="mapa"></div>' +
+  '<div class="acc"><a id="gm" href="#" target="_blank">Abrir en Google Maps</a><a class="r" href="tel:105">Llamar al 105</a></div>' +
+  '<p style="padding:0 16px 16px">Se actualiza cada minuto. Enlace privado: no lo compartas en redes.</p>' +
+  '<script>var TOKEN=%%TOKEN%%;var mapa=L.map("mapa");L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",' +
+  '{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(mapa);mapa.setView([-12.05,-77.04],12);var capa=L.layerGroup().addTo(mapa);var primera=true;' +
+  'function hora(ms){return new Date(ms).toLocaleTimeString("es-PE",{hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"America/Lima"})}' +
+  'function pintar(r){var t=document.getElementById("t"),d=document.getElementById("d");' +
+  'if(r.error||r.vencido){t.textContent=r.vencido?"Enlace vencido":"Enlace no válido";d.textContent="";return}' +
+  'var act=r.estado==="activo";t.innerHTML=r.nombre+" · <span class=\\"est "+(act?"act":"cer")+"\\">"+(act?"ALERTA ACTIVA":(r.estado==="falsa_alarma"?"FALSA ALARMA":"CERRADA · ESTÁ BIEN"))+"</span>";' +
+  'var u=r.puntos[r.puntos.length-1];var min=u?Math.max(0,Math.round((r.ahora-u.ts)/60000)):null;' +
+  'd.textContent="Desde las "+hora(r.inicio)+(u?" · última ubicación "+hora(u.ts)+" (hace "+min+" min)"+(u.acc?" · ±"+u.acc+" m":""):" · sin ubicación todavía")+(r.bateria!=null?" · batería "+r.bateria+" %":"");' +
+  'capa.clearLayers();if(!u)return;var ll=r.puntos.map(function(p){return[p.lat,p.lon]});' +
+  'L.polyline(ll,{color:"#4cc2ff",weight:4}).addTo(capa);L.circleMarker(ll[ll.length-1],{radius:9,color:"#fff",fillColor:"#d93a3a",fillOpacity:1}).addTo(capa);' +
+  'if(u.acc)L.circle(ll[ll.length-1],{radius:u.acc,color:"#d93a3a",weight:1,fillOpacity:.1}).addTo(capa);' +
+  'document.getElementById("gm").href="https://www.google.com/maps?q="+u.lat+","+u.lon;' +
+  'if(primera){mapa.setView(ll[ll.length-1],16);primera=false}}' +
+  'function cargar(){google.script.run.withSuccessHandler(pintar).withFailureHandler(function(){document.getElementById("d").textContent="Sin conexión, reintentando…"}).seguimientoDatos(TOKEN)}' +
+  'cargar();setInterval(cargar,60000);</script></body></html>';
+
+/** Disparador horario: SOS activo con más de 6 h sin puntos → aviso a Jean Paul (una sola vez). */
+function vencerSOS() {
+  const activos = _filas('SOS').filter(function (r) { return _norm(r.estado) === 'activo' && String(r.nota || '').indexOf('aviso6h') < 0; });
+  if (!activos.length) return;
+  const ultimos = {};
+  _filas('Ubicaciones').forEach(function (u) {
+    if (!u.sos_id) return;
+    const t = new Date(u.ts).getTime();
+    if (!(ultimos[u.sos_id] > t)) ultimos[u.sos_id] = t;
+  });
+  activos.forEach(function (r) {
+    const ultimo = ultimos[r.id] || new Date(r.inicio_ts).getTime();
+    if (Date.now() - ultimo < 6 * 3600000) return;
+    MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'Jarvis · SOS activo sin ubicación hace más de 6 h',
+      'El SOS ' + r.id + ' sigue activo y no recibe ubicación desde ' + _fmt(new Date(ultimo), "dd/MM HH:mm 'h'") + '.\n' +
+      'Si estás bien, ciérralo en Jarvis (Estoy bien). El enlace de seguimiento sigue abierto mientras esté activo.');
+    _actualizar('SOS', r.id, { nota: (String(r.nota || '') + ' aviso6h').trim() });
+  });
+}
+
+/** Disparador diario 03:00: borra puntos de más de retencion_dias, salvo los ligados a un SOS. */
+function limpiarUbicaciones() {
+  const dias = Number(_configLeer().retencion_dias) || 30;
+  const corte = Date.now() - dias * 86400000;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sh = _hoja('Ubicaciones');
+    if (sh.getLastRow() < 2) return;
+    const ancho = HOJAS.Ubicaciones.length;
+    const datos = sh.getRange(2, 1, sh.getLastRow() - 1, ancho).getValues();
+    const quedan = datos.filter(function (r) { return r[7] !== '' || new Date(r[0]).getTime() >= corte; });
+    if (quedan.length === datos.length) return;
+    sh.getRange(2, 1, datos.length, ancho).clearContent();
+    if (quedan.length) sh.getRange(2, 1, quedan.length, ancho).setValues(quedan);
+    Logger.log('Ubicaciones borradas: ' + (datos.length - quedan.length));
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function _sosPrueba(d) {

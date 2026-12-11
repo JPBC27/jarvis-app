@@ -12,7 +12,7 @@
     token: () => J.LS.get('token', ''),
     vinculado: () => !!J.LS.get('token', ''),
     guardar(url, token) { J.LS.set('url', url); J.LS.set('token', token); },
-    salir() { J.LS.del('token'); J.LS.del('cache_resumen'); J.LS.del('cache_ajustes'); }
+    salir() { J.LS.del('token'); J.LS.del('tok_ubi'); J.LS.del('cache_resumen'); J.LS.del('cache_ajustes'); }
   };
 
   async function postTexto(url, body) {

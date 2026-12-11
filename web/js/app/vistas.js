@@ -102,6 +102,7 @@
         <div><p class="fecha">${e(J.cabFecha(ahora))} · ${J.hora(ahora.getTime())}</p><h1>${e(J.saludo(ahora))}, ${e(nombre.split(' ')[0])}</h1></div>
         <div class="cab-acc"><a href="#sos" class="sos" aria-label="Emergencia">SOS</a><a href="#ajustes" class="avatar" aria-label="Ajustes">${e(nombre.slice(0, 1).toUpperCase())}${e((nombre.split(' ')[1] || '').slice(0, 1).toUpperCase())}</a></div>
       </header>
+      ${J.seguridad && J.seguridad.sosActivo() ? '<a href="#sos" class="card sos-on" style="text-decoration:none;color:#fff"><p class="kicker" style="color:#fff">● SOS ACTIVO</p><p class="sub" style="margin:0;color:#ffe3e3">Toca para ver el seguimiento o decir que estás bien.</p></a>' : ''}
       <a href="#voz" class="card jarvis">${ORB}<div><p class="kicker">JARVIS · RESUMEN</p><p>${e(resumen)}</p></div></a>
       <div class="grid2">
         <section class="card"><div class="fila"><h2 class="grow">Próxima reunión</h2><a href="#agenda" style="font-size:13px;text-decoration:none">Agenda</a></div>${proxima}</section>
@@ -347,17 +348,7 @@
   // ------------------------------------------------------------------
   // SOS provisional (el automático llega en la Fase 5)
   // ------------------------------------------------------------------
-  J.vistas.sos = {
-    tabs: false,
-    html() {
-      return `${cabSimple('Emergencia', '#inicio')}
-        <section class="card alerta"><p class="titulo">El SOS automático todavía no está activo</p>
-          <p class="sub">Llega en la Fase 5 (aviso a tus contactos con tu ubicación). Por ahora, en una emergencia usa estos números:</p></section>
-        <a class="tel" href="tel:105">Llamar al 105 · Policía</a>
-        <a class="tel sec" href="tel:106">Llamar al 106 · SAMU</a>
-        <a class="tel sec" href="tel:116">Llamar al 116 · Bomberos</a>`;
-    }
-  };
+  // SOS, Protección y Mapa del día viven en seguridad.js (Fase 5).
 
   // ------------------------------------------------------------------
   // Ajustes
@@ -432,8 +423,9 @@
 
       <h2 class="seccion">SEGURIDAD</h2>
       <div class="lista">
-        <div class="item"><span class="grow"><span>Protección de ubicación</span><small>Llega en la Fase 5</small></span></div>
-        <a class="item" href="diag.html" style="color:inherit;text-decoration:none"><span class="grow"><span>Diagnóstico (Fase 0)</span><small>Pruebas de pasos, ubicación, voz y SOS de prueba</small></span><span style="color:#4cc2ff">Abrir</span></a>
+        <a class="item" href="#proteccion" style="color:inherit;text-decoration:none"><span class="grow"><span>Protección de ubicación</span><small>${J.esNativo ? (J.LS.get('prot_on', false) ? 'Activa en este celular' : 'Apagada') : (c.proteccion_activa === 'SI' ? 'Activa en el celular' : 'Apagada en el celular')}</small></span><span style="color:#4cc2ff">Abrir</span></a>
+        <a class="item" href="#mapa" style="color:inherit;text-decoration:none"><span class="grow"><span>Mapa del día</span><small>Por dónde te moviste (protección, caminatas y SOS)</small></span><span style="color:#4cc2ff">Ver</span></a>
+        <a class="item" href="diag.html" style="color:inherit;text-decoration:none"><span class="grow"><span>Diagnóstico (Fase 0)</span><small>Apaga la protección antes de usar la prueba T4</small></span><span style="color:#4cc2ff">Abrir</span></a>
       </div>
 
       <h2 class="seccion">DISPOSITIVOS VINCULADOS</h2>
