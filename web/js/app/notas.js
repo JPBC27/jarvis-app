@@ -182,6 +182,7 @@
       ${r ? `<div class="cifras"><div class="cifra"><b>${r.minutosHoy}</b><span>min hoy</span></div><div class="cifra"><b>${r.racha}</b><span>días de racha</span></div><div class="cifra"><b>${r.repasosHoy}</b><span>repasos hoy</span></div></div>` : ''}
       <div class="fila"><h2 class="seccion grow" style="margin:6px 4px 0">MIS CURSOS</h2><a href="#curso" data-act="nuevoCurso" style="font-size:13px;text-decoration:none">+ Agregar</a></div>
       <div style="display:flex;flex-direction:column;gap:8px">${cursos}</div>
+      <a href="#cursosrec" class="card" style="flex-direction:row;align-items:center;gap:12px;text-decoration:none;color:inherit;border-color:#1a3550;background:#0a1220"><span class="grow"><span class="titulo" style="display:block;font-size:15px">Cursos recomendados para ti</span><span class="sub" style="display:block">C#, Power BI, Python e inglés · gratis</span></span><span style="color:#4cc2ff">›</span></a>
       <section class="card"><h2>Registrar tiempo de estudio</h2>
         <form data-form="estudio" class="form-fila" style="flex-wrap:wrap">
           <label class="sr" for="es-min">Minutos</label><input class="inp" id="es-min" type="number" min="1" max="600" placeholder="Minutos" style="flex:0 0 110px" required>

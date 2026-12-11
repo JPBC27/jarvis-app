@@ -33,7 +33,8 @@ const HOJAS = {
   Log: ['ts', 'accion', 'dispositivo_id', 'ok', 'ms', 'error'],
   // Fase 0 (se conservan para el diagnóstico)
   Fase0_Log: ['ts', 'prueba', 'resultado', 'detalle'],
-  Pasos_Muestras: ['ts', 'sensor_total', 'boot_ts']
+  Pasos_Muestras: ['ts', 'sensor_total', 'boot_ts'],
+  Entrenos: ['id', 'fecha', 'inicio_ts', 'fin_ts', 'rutina', 'ejercicios', 'completados', 'total', 'minutos', 'kcal']
 };
 
 /** Valores por defecto de Config. Solo estas claves se pueden guardar desde la app. */
@@ -50,7 +51,8 @@ const CONFIG_DEF = {
   zona_horaria: ZONA,
   aviso_min: '10',                 // minutos antes de cada reunión (0 = sin aviso)
   resumen_hora: '07:30',           // resumen del día en el celular ('' = sin resumen)
-  repaso_hora: '20:00'             // aviso de tarjetas pendientes ('' = sin aviso)
+  repaso_hora: '20:00',            // aviso de tarjetas pendientes ('' = sin aviso)
+  pausas: 'NO'                     // avisos de pausa activa L–V 10:00, 12:00, 15:00 y 17:00
 };
 
 // =====================================================================
@@ -74,6 +76,7 @@ function setupSheets() {
   ss.getSheetByName('Config').getRange('B:B').setNumberFormat('@');
   ss.getSheetByName('Tarjetas').getRange('H:H').setNumberFormat('@'); // proxima_fecha como texto YYYY-MM-DD
   ss.getSheetByName('Actividad_Diaria').getRange('A:A').setNumberFormat('@'); // fecha como texto YYYY-MM-DD
+  ss.getSheetByName('Entrenos').getRange('B:B').setNumberFormat('@');
   // Agrega las claves que falten, sin pisar las existentes.
   const actuales = _configLeer();
   const faltan = Object.keys(CONFIG_DEF).filter(function (k) { return !(k in actuales); })
@@ -156,7 +159,7 @@ function revisarCalendarioCorporativo() {
 
 function doGet(e) {
   if (e && e.parameter && e.parameter.sos) return _paginaSeguimiento(String(e.parameter.sos));
-  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.5.0', hora: _ahora() } });
+  return _json({ ok: true, datos: { servicio: 'Jarvis', version: '0.6.0', hora: _ahora() } });
 }
 
 function doPost(e) {
@@ -224,6 +227,8 @@ const ACCIONES = {
   'ubicacion.dia': _ubicacionDia,
   'sos.activar': _sosActivar,
   'sos.cerrar': _sosCerrar,
+  'entreno.registrar': _entrenoRegistrar,
+  'entreno.semana': _entrenoSemana,
   'sos.estado': function () { const r = _sosActivo(); return { activo: r ? _sosDTO(r) : null }; },
   // Fase 0 (diagnóstico)
   'log': function (d) { _log0(d.prueba, d.resultado, d.detalle); return { guardado: true }; },
@@ -340,7 +345,8 @@ function _avisosConfig() {
   return {
     min: isFinite(min) ? min : 10,
     resumenHora: /^\d{2}:\d{2}$/.test(hora) ? hora : '',
-    repasoHora: /^\d{2}:\d{2}$/.test(rep) ? rep : ''
+    repasoHora: /^\d{2}:\d{2}$/.test(rep) ? rep : '',
+    pausas: _norm(cfg.pausas) === 'si'
   };
 }
 
@@ -440,7 +446,7 @@ function _ajustesLeer(d, dev) {
 }
 
 function _ajustesGuardar(d) {
-  const permitidas = ['nombre', 'peso_kg', 'zancada_cm', 'meta_pasos', 'voz_id', 'calendarios_google', 'aviso_min', 'resumen_hora', 'repaso_hora', 'proteccion_activa'];
+  const permitidas = ['nombre', 'peso_kg', 'zancada_cm', 'meta_pasos', 'voz_id', 'calendarios_google', 'aviso_min', 'resumen_hora', 'repaso_hora', 'proteccion_activa', 'pausas'];
   const cambios = {};
   const c = d.config || {};
   permitidas.forEach(function (k) { if (k in c) cambios[k] = String(c[k] == null ? '' : c[k]).trim().slice(0, 300); });
@@ -460,6 +466,7 @@ function _ajustesGuardar(d) {
   }
 
   if ('proteccion_activa' in cambios) cambios.proteccion_activa = _norm(cambios.proteccion_activa) === 'si' ? 'SI' : 'NO';
+  if ('pausas' in cambios) cambios.pausas = _norm(cambios.pausas) === 'si' ? 'SI' : 'NO';
   if ('aviso_min' in cambios && ['0', '5', '10', '15', '30'].indexOf(cambios.aviso_min) < 0) throw new Error('Aviso inválido');
   if ('resumen_hora' in cambios && cambios.resumen_hora !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cambios.resumen_hora)) throw new Error('Hora del resumen inválida');
   if ('repaso_hora' in cambios && cambios.repaso_hora !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cambios.repaso_hora)) throw new Error('Hora del repaso inválida');
@@ -942,6 +949,56 @@ function _ubicacionDia(d) {
   });
   puntos.sort(function (a, b) { return a.ts - b.ts; });
   return { fecha: fecha, puntos: puntos.slice(-5000), total: puntos.length };
+}
+
+// =====================================================================
+// Fase 6 · Entrenar
+// =====================================================================
+
+/** Guarda una sesión de rutina. Idempotente por id (lo genera el celular para poder reintentar). */
+function _entrenoRegistrar(d) {
+  const id = /^ent_[\w-]{4,40}$/.test(String(d.id || '')) ? d.id : _id('ent');
+  if (_filas('Entrenos').some(function (r) { return r.id === id; })) return { id: id, ya: true };
+  const rutina = ['fuerza', 'movilidad', 'pausa'].indexOf(d.rutina) >= 0 ? d.rutina : '';
+  if (!rutina) throw new Error('Rutina desconocida');
+  const ahora = Date.now();
+  const fin = Math.min(Number(d.fin) || ahora, ahora + 60000);
+  const inicio = Math.max(Number(d.inicio) || fin, fin - 3 * 3600000);
+  const minutos = Math.max(1, Math.round((fin - inicio) / 60000));
+  const total = Math.max(0, Math.min(50, Math.round(Number(d.total) || 0)));
+  const completados = Math.max(0, Math.min(total, Math.round(Number(d.completados) || 0)));
+  const ejercicios = (Array.isArray(d.ejercicios) ? d.ejercicios : []).slice(0, 50)
+    .map(function (x) { return String(x).replace(/[^\w-]/g, '').slice(0, 30); }).join(',');
+  const peso = Number(_configLeer().peso_kg);
+  const met = rutina === 'fuerza' ? 3.8 : 2.3; // ejercicios con peso corporal moderados / estiramientos
+  const kcal = peso > 0 ? Math.round(met * peso * minutos / 60) : '';
+  const fecha = _fmt(new Date(inicio), 'yyyy-MM-dd');
+  const sh = _hoja('Entrenos');
+  sh.getRange('B:B').setNumberFormat('@');
+  _append('Entrenos', [[id, fecha, new Date(inicio), new Date(fin), rutina, ejercicios, completados, total, minutos, kcal]]);
+  return { id: id, minutos: minutos, kcal: kcal === '' ? null : kcal, completados: completados, total: total };
+}
+
+/** Últimos 7 días de entreno y racha (días seguidos con al menos una sesión, contando hoy o ayer). */
+function _entrenoSemana() {
+  const porDia = {};
+  _filas('Entrenos').forEach(function (r) {
+    const f = _diaTxt(r.fecha);
+    if (!porDia[f]) porDia[f] = { sesiones: 0, minutos: 0, kcal: 0, rutinas: [] };
+    porDia[f].sesiones += 1;
+    porDia[f].minutos += Number(r.minutos) || 0;
+    porDia[f].kcal += Number(r.kcal) || 0;
+    if (porDia[f].rutinas.indexOf(String(r.rutina)) < 0) porDia[f].rutinas.push(String(r.rutina));
+  });
+  const dias = [];
+  for (let i = 6; i >= 0; i--) {
+    const f = _hoyTxt(-i);
+    dias.push(Object.assign({ fecha: f }, porDia[f] || { sesiones: 0, minutos: 0, kcal: 0, rutinas: [] }));
+  }
+  let racha = 0;
+  let i = porDia[_hoyTxt(0)] ? 0 : 1;
+  while (porDia[_hoyTxt(-i)]) { racha++; i++; }
+  return { dias: dias, racha: racha, pausas: _norm(_configLeer().pausas) === 'si' };
 }
 
 // =====================================================================

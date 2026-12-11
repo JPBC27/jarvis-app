@@ -67,6 +67,18 @@
         out.push({ id: unico(960000 + Number(md[1]) * 100 + Number(md[0])), title: 'Jarvis · repaso', body: `Tienes ${n} ${n === 1 ? 'tarjeta' : 'tarjetas'} por repasar.`, at: at, extra: { ruta: '#repaso' } });
       });
     }
+    if (cfg.pausas) {
+      [10, 12, 15, 17].forEach((hh, k) => {
+        for (let i = 0; i < DIAS; i++) {
+          const d = J.inicioDia(new Date(ahora), i);
+          if (d.getDay() === 0 || d.getDay() === 6) continue;
+          const at = d.getTime() + hh * 3600000;
+          if (at <= ahora + 30000) continue;
+          const md = J.claveDia(d).split('/');
+          out.push({ id: unico(9700000 + Number(md[1]) * 1000 + Number(md[0]) * 10 + k), title: 'Jarvis · pausa activa', body: 'Levántate 3 minutos: cuello, hombros y espalda.', at: at, extra: { ruta: '#rutina?r=pausa' } });
+        }
+      });
+    }
     return out.sort((a, b) => a.at - b.at);
   }
 

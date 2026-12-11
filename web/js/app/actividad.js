@@ -207,6 +207,7 @@
       <section class="card"><h2>Esta semana${prom != null ? ' · promedio ' + prom.toLocaleString('es-PE') : ''}</h2>
         <div class="barras">${d.dias.map((x, i) => `<div><span style="height:${x.pasos ? Math.max(3, Math.round(56 * x.pasos / max)) : 2}px;background:${i === d.dias.length - 1 ? '#4cc2ff' : (x.pasos >= d.meta ? '#2a7a5a' : '#1f3a52')}"></span><small>${e(J.diaCorto(new Date(x.fecha + 'T12:00:00-05:00')))}</small></div>`).join('')}</div>
       </section>
+      ${J.entrenar ? J.entrenar.tarjeta() : ''}
       <section class="card"><h2>Caminatas con GPS</h2>
         ${d.caminatas.length ? d.caminatas.slice(0, 5).map((c) => `<div class="fila" style="padding:6px 0;border-top:1px solid #16202e">
           <div class="grow"><p class="titulo" style="font-size:14px">${e(J.cabFecha(new Date(c.inicio)).toLowerCase())} · ${J.hora(c.inicio)}${c.cortada ? ' <span class="pill personal">cortada</span>' : ''}</p>
